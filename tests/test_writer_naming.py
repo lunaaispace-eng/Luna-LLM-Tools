@@ -220,8 +220,10 @@ class PresetRowsTest(_Writers, unittest.TestCase):
     def test_rows_from_labels(self):
         rows = self.gguf.load_preset_rows()
         self.assertEqual(rows[QWEN], "qwen")
-        minimax = [t for t in self.gguf.load_system_prompts() if t.startswith("MinimaxH3 ")]
+        # MinimaxH3 Image T2I has no pictures, so no <Picture N> tags and no `labels:` row.
+        minimax = [t for t in self.gguf.load_system_prompts() if t.startswith("MinimaxH3 ") and t != "MinimaxH3 Image T2I"]
         self.assertEqual(len(minimax), 7)
+        self.assertNotIn("MinimaxH3 Image T2I", rows)
         for t in minimax:
             self.assertEqual(rows[t], "minimax", t)
         self.assertEqual(set(rows), set(minimax) | {QWEN})          # presets without `labels:` are absent

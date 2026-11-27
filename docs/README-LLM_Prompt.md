@@ -581,6 +581,7 @@ image_edit.md
 MinimaxH3_I2V_Architect.md
 MinimaxH3_i2v_Vision.md
 MinimaxH3_Image_Edit.md
+MinimaxH3_Image_T2I.md
 MinimaxH3_Ref2VA_Architect.md
 MinimaxH3_Ref2VA_Song_Architect.md
 MinimaxH3_ref2va_Vision.md
