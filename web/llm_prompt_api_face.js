@@ -417,6 +417,26 @@ function renderFace(node) {
     root.querySelector(".llma-last .t").textContent = lastRunText(last?.stats);
     root.querySelector(".llma-link").style.display = last?.reasoning ? "" : "none";
     root.classList.toggle("vue", isVue());
+    fitFace(node, root);
+}
+
+// The face's height is its content's, not a fixed number: the provider grid gains a row as providers are added
+// (MIN_H alone left the last-run line hanging below the node, 2026-11-27). Measured in layout px, so canvas zoom
+// does not matter; the node only grows to fit, it never shrinks here.
+function fitFace(node, root) {
+    const inner = root.querySelector(".llma-in");
+    const last = inner?.lastElementChild;
+    if (!last || !last.offsetHeight) return;  // not laid out (hidden, collapsed, off-screen)
+    const pad = parseFloat(getComputedStyle(inner).paddingBottom) || 0;
+    const need = Math.max(MIN_H, Math.ceil(last.offsetTop + last.offsetHeight + pad));
+    if (need === node.__llmaNeed) return;
+    node.__llmaNeed = need;
+    root.style.minHeight = `${need}px`;
+    if (!isVue()) {
+        const want = node.computeSize()[1];
+        if (node.size[1] < want) node.setSize([node.size[0], want]);
+    }
+    node.setDirtyCanvas?.(true, true);
 }
 
 async function refreshList(node, btn) {
@@ -475,9 +495,10 @@ function buildFace(node) {
         else openSettings(node);
     });
 
-    const w = node.addDOMWidget(FACE, FACE, root, { serialize: false, hideOnZoom: false, getMinHeight: () => MIN_H });
+    const faceH = () => node.__llmaNeed || MIN_H;  // fitFace measures it after each render
+    const w = node.addDOMWidget(FACE, FACE, root, { serialize: false, hideOnZoom: false, getMinHeight: faceH });
     w.serialize = false;
-    w.computeLayoutSize = () => ({ minHeight: MIN_H, minWidth: 1 });
+    w.computeLayoutSize = () => ({ minHeight: faceH(), minWidth: 1 });
     try {
         Object.defineProperty(w.options, "canvasOnly", {
             configurable: true, enumerable: true, get: () => !window.LiteGraph?.vueNodesMode,
