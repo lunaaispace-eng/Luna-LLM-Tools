@@ -96,6 +96,15 @@ const PROVIDERS = {
             "gpt-5.6-luna",
         ],
     },
+    // The Anthropic API (Claude on the user's API key); the live list is filtered to the 5 family server-side.
+    "Anthropic": {
+        defaultUrl: "https://api.anthropic.com",
+        liveModels: true,
+        needsAuth: true,
+        envVar: "ANTHROPIC_API_KEY",
+        // Kept in step with the Python fallback_models list.
+        fallback: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+    },
     // Local models through LM Studio's server; the list comes from the server route.
     "LM Studio": {
         defaultUrl: "http://127.0.0.1:1234",
@@ -150,7 +159,7 @@ const PROVIDERS = {
 
 // Patterns mirroring the Python-side classification — keep these in sync.
 const NON_CHAT_PATTERN = /(embed|whisper|tts|audio|imagen|image-gen|dall-e|dalle|gpt-image|veo|omni|video-gen|imagine-image|imagine-video|moderation|search|grounding|sora|realtime|transcribe|codex|davinci|babbage|instruct|robotics|computer-use)/i;
-const VISION_PATTERN = /(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|grok-4|grok-2-vision|o1|o3|claude-3|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|intern.?vl|pixtral|paligemma|gemma)/i;
+const VISION_PATTERN = /(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|grok-4|grok-2-vision|o1|o3|claude|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|intern.?vl|pixtral|paligemma|gemma)/i;
 const MULTIMODAL_PATTERN = /(multimodal|gemini-2|gemini-3|gpt-4o-audio|video|audio.?input)/i;
 
 function classifyCapability(modelId) {
@@ -311,7 +320,7 @@ function updateProviderSpecificVisibility(node) {
     const thinkingBudget = node.widgets?.find((w) => w.name === "gemini_thinking_budget");
     setWidgetVisible(thinkingBudget, isGemini);
     const enableCaching = node.widgets?.find((w) => w.name === "enable_caching");
-    setWidgetVisible(enableCaching, isGemini);
+    setWidgetVisible(enableCaching, isGemini || providerW?.value === "Anthropic");
     const mode = node.widgets?.find((w) => w.name === "video_input_mode")?.value || "auto";
     const nativeVideo = isGemini && mode !== "sampled_frames";
     for (const [name, visible] of [["gemini_video_fps", nativeVideo], ["video_sample_frames", !nativeVideo]]) {

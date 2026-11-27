@@ -34,6 +34,7 @@ const PROVIDERS = {
     "Gemini": ["Gemini", "gemini"],
     "Grok (xAI)": ["Grok", "xai"],
     "OpenAI": ["OpenAI", "openai"],
+    "Anthropic": ["Claude API", "anthropic"],
     "LM Studio": ["LM Studio", "lmstudio"],
     "Claude (Max)": ["Claude Max", "cli"],
     "Codex (ChatGPT)": ["Codex", "cli"],
@@ -518,7 +519,7 @@ const SECTIONS = [
     { title: "Connection", icon: "⇄", rows: [
         ["server_url", "Server URL", "line", "empty = the provider's default"],
         ["timeout_seconds", "Timeout (seconds)", "number"],
-        ["enable_caching", "Cache the preset (Gemini)", "toggle"],
+        ["enable_caching", "Cache the preset (Gemini, Anthropic)", "toggle"],
     ] },
     { title: "Vision · video", icon: "◉", folded: true, rows: [
         ["model_filter", "Model list shows", "combo-chips"],
@@ -542,13 +543,13 @@ const USES = {
     repeat_penalty: ["lmstudio"],
     presence_penalty: ["xai", "openai", "custom"],
     frequency_penalty: ["xai", "openai", "custom"],
-    reasoning_effort: ["xai", "openai", "lmstudio", "cli", "agy"],
+    reasoning_effort: ["xai", "openai", "anthropic", "lmstudio", "cli", "agy"],
     gemini_thinking_level: ["gemini"],
     context_length: ["lmstudio"],
     unload_after_run: ["lmstudio"],
-    stop_sequences: ["gemini", "xai", "openai", "custom"],
+    stop_sequences: ["gemini", "xai", "openai", "anthropic", "custom"],
     server_url: ["lmstudio", "custom", "xai", "openai"],
-    enable_caching: ["gemini"],
+    enable_caching: ["gemini", "anthropic"],
     gemini_video_fps: ["gemini"],
 };
 

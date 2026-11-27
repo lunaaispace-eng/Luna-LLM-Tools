@@ -292,6 +292,7 @@ Workflows saved with older versions of the node load with their values in the ri
 | `Gemini` | Native Gemini REST through `google-genai`. Default provider. | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `GOOGLE_GEMINI_API_KEY`. |
 | `Grok (xAI)` | xAI OpenAI-compatible chat endpoint. | `XAI_API_KEY` or `GROK_API_KEY`. |
 | `OpenAI` | OpenAI Chat Completions, dropdown limited to the GPT-5.6 and GPT-6 families. | `OPENAI_API_KEY`. |
+| `Anthropic` | The Anthropic Messages API (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. Effort comes from `reasoning_effort` / `quality`; the sampling sliders are not sent (current Claude models reject them). | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. | The CLI's own login. |
 | `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox. | The CLI's own login. |

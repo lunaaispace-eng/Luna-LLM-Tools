@@ -21,9 +21,9 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
   - **Luna-LLMPrompt** needs `llama-cpp-python`. On Windows use the JamePeng build; the guide is
     [docs/llama_cpp_windows_install.md](docs/llama_cpp_windows_install.md), and `tools/llama_cpp_windows_doctor.py`
     checks the install.
-  - **Luna-LLMPromptAPI**, **Luna-GeminiImage**, **Luna-GeminiOmniVideo** need `google-genai` for Gemini. API keys are
-    read from the environment or a `.env` (variable names unchanged: `GEMINI_API_KEY`, `OPENAI_API_KEY`,
-    `XAI_API_KEY`, ...); they are never saved in a workflow.
+  - **Luna-LLMPromptAPI**, **Luna-GeminiImage**, **Luna-GeminiOmniVideo** need `google-genai` for Gemini, and
+    Luna-LLMPromptAPI needs `anthropic` for its Anthropic provider. API keys are read from the environment or a `.env`
+    (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, ...); they are never saved in a workflow.
 
 ## Node tree
 

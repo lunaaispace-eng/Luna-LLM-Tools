@@ -2,7 +2,9 @@
 
 Supported providers:
   - Gemini (Google) — native API, default provider
-  - Grok (xAI)
+  - Grok (xAI), OpenAI
+  - Anthropic (Claude models on your API key, official SDK)
+  - LM Studio, the subscription CLIs
   - Custom (arbitrary OpenAI-compatible endpoint)
 
 Design principles:
@@ -172,6 +174,30 @@ PROVIDERS = {
             "gpt-5.6-luna",   # cheapest / fastest
         ],
     },
+    # The Anthropic API: Claude models on the user's own API credit (SPEC § 2,
+    # 2026-11-20). Not the Claude (Max) subscription below. Official SDK
+    # (`anthropic`), Messages API, streamed (_send_anthropic). Current Claude
+    # models reject temperature / top_p / top_k and take no seed, so no sampling
+    # goes out; depth is output_config.effort (reasoning_effort / quality).
+    "Anthropic": {
+        "base_url": "https://api.anthropic.com",
+        "env_var": ["ANTHROPIC_API_KEY"],
+        "needs_auth": True,
+        # GET /v1/models with the key; the whitelist keeps the 5 family and
+        # later, as for OpenAI (older Claude models take other request shapes).
+        "live_models": True,
+        "native_protocol": "anthropic",
+        "model_pattern": r"^claude-(fable|mythos|opus|sonnet|haiku)-[5-9]",
+        # No-key fallback only. Prices per 1M tokens in / out (2026-11):
+        # Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50,
+        # Fable 5.2 $8 / $40.
+        "fallback_models": [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+        ],
+    },
     # Local models through LM Studio's own REST API (2026-10-12: LM Studio already
     # serves the local models in Luna Bridge, so its server is fine to use, and
     # it has a function to unload a model). Native /api/v1, not
@@ -294,9 +320,10 @@ _QUALITY_EFFORTS = {
     # levels (the sender maps it from the model's own options).
     "LM Studio": ("off", "low", "medium", "high"),
     "Gemini (Antigravity)": ("low", "medium", "high", "high"),
-    # The Anthropic API, for luna_writer_api callers that have one (the Builder
-    # copy's LLM Runner); this node has no provider of that name. Sent as
-    # output_config.effort with adaptive thinking, on models that take it.
+    # The Anthropic provider, and luna_writer_api callers with their own
+    # Anthropic route (the Builder copy's LLM Runner). Sent as
+    # output_config.effort with adaptive thinking, on models that take it
+    # (_anthropic_effort).
     "Anthropic": ("low", "medium", "high", "xhigh"),
 }
 
@@ -377,6 +404,36 @@ def _openai_effort(model: str, effort: str) -> str | None:
     return effort
 
 
+# Claude models and what they take (claude-api skill, 2026-11): output_config.effort
+# on the 5 family, Opus 4.5-4.8 and Sonnet 4.6, not on Haiku 4.5 or older; "xhigh"
+# arrived with Opus 4.7. Adaptive thinking (with a readable summary) on the 5 family.
+# Server-side refusal fallbacks ("default" routing) on the models the API offers them.
+_ANTHROPIC_EFFORT_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[5-8]|sonnet-4-6)")
+_ANTHROPIC_NO_XHIGH_RE = re.compile(r"^claude-(opus-4-[56]|sonnet-4-6)")
+_ANTHROPIC_ADAPTIVE_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5)")
+_ANTHROPIC_FALLBACK_RE = re.compile(r"^claude-(fable-5-[12]|mythos-5-[12]|opus-5|sonnet-5-5)")
+_ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Thinking tokens count against max_tokens, so the request gets this much room on top of the widget's
+# reply ceiling (by effort; None = the model's default effort). Only produced tokens are billed.
+_ANTHROPIC_THINKING_ROOM = {"low": 8000, "medium": 16000, "high": 32000, "xhigh": 48000, None: 16000}
+_ANTHROPIC_MAX_TOKENS = 128000
+
+
+def _anthropic_effort(model: str, effort: str) -> str | None:
+    """output_config.effort for a Claude model: "none" is "low" (no Claude model turns thinking off by
+    effort), "default" sends nothing, "xhigh" is "high" where the model has no xhigh, None where the model
+    takes no effort at all (Haiku 4.5 and older)."""
+    m = (model or "").lower()
+    e = (effort or "").lower()
+    if not e or e == "default" or not _ANTHROPIC_EFFORT_RE.match(m):
+        return None
+    if e == "none":
+        e = "low"
+    if e == "xhigh" and _ANTHROPIC_NO_XHIGH_RE.match(m):
+        e = "high"
+    return e
+
+
 def _request_quality_settings(provider: str, model_name: str, quality: str) -> dict | None:
     """`_quality_settings` after the senders' per-model rules: what actually goes out for this model."""
     settings = _quality_settings(provider, model_name, quality)
@@ -390,6 +447,8 @@ def _request_quality_settings(provider: str, model_name: str, quality: str) -> d
         effort = _openai_effort(model_name, effort)
     elif provider == "Grok (xAI)":
         effort = _grok_effort(model_name, effort)
+    elif provider == "Anthropic":
+        effort = _anthropic_effort(model_name, effort)
     return {"reasoning_effort": effort} if effort else {}
 
 
@@ -429,7 +488,7 @@ _NON_CHAT_PATTERNS = re.compile(
 # Used when the /models response doesn't include a structured modality field.
 _VISION_PATTERNS = re.compile(
     r"(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|grok-4|grok-2-vision|"
-    r"o1|o3|claude-3|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|"
+    r"o1|o3|claude|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|"
     r"intern.?vl|pixtral|paligemma|gemma)",
     re.IGNORECASE,
 )
@@ -485,6 +544,14 @@ def _fetch_models_from_server(base_url: str, api_key: str | None, native: str = 
         return []
     if native == "lmstudio":
         return [m["key"] for m in _lmstudio_models(base_url, api_key) if m.get("type") == "llm"]
+    if native == "anthropic":
+        if not api_key:
+            return []
+        try:
+            client = _anthropic_client(api_key, base_url, timeout=3.0, max_retries=0)
+            return [m.id for m in client.models.list(limit=100).data if getattr(m, "id", "")]
+        except Exception:
+            return []
     try:
         if native == "gemini":
             # Native Gemini models endpoint
@@ -989,6 +1056,11 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
         badges += [["vision", ""], ["subscription", "b"]]
     elif provider in ("Grok (xAI)", "OpenAI"):
         badges += [["vision", ""], ["reasoning effort", "a"]]
+    elif proto == "anthropic":
+        badges.append(["vision", ""])
+        if _ANTHROPIC_EFFORT_RE.match(name):
+            badges.append(["effort", "a"])
+        badges.append(["API credit", "b"])
 
     # Card labels: what each level sends for this model.
     levels: dict[str, str] = {}
@@ -1827,6 +1899,162 @@ def _send_chat_completion(
 
 
 # ---------------------------------------------------------------------------
+# The Anthropic API (official SDK, Messages API)
+# ---------------------------------------------------------------------------
+
+def _anthropic_client(api_key: str, base_url: str = "", timeout: float = 120.0, max_retries: int = 2):
+    """An anthropic.Anthropic client on this key. The SDK is imported here, so the module loads without it."""
+    try:
+        import anthropic
+    except ImportError:
+        raise RuntimeError("The Anthropic provider needs the `anthropic` package in ComfyUI's Python "
+                           "(pip install anthropic, see requirements.txt).") from None
+    kwargs: dict[str, Any] = {"api_key": api_key, "timeout": float(timeout), "max_retries": int(max_retries)}
+    if base_url and base_url.rstrip("/") != PROVIDERS["Anthropic"]["base_url"]:
+        kwargs["base_url"] = base_url.rstrip("/")
+    return anthropic.Anthropic(**kwargs)
+
+
+def _anthropic_messages(messages: list[dict], cache_system: bool = False) -> tuple[Any, list[dict]]:
+    """OpenAI-style messages (as write_prompt_api builds them) -> (system, Anthropic messages).
+
+    Text and image parts keep their order, so each refs label stays right before its picture.
+    system is a string, or one text block with cache_control when cache_system is set; None when empty.
+    """
+    system_parts: list[str] = []
+    out: list[dict] = []
+    for m in messages:
+        role, content = m.get("role"), m.get("content")
+        if role == "system":
+            if isinstance(content, str) and content:
+                system_parts.append(content)
+            continue
+        if isinstance(content, str):
+            blocks = [{"type": "text", "text": content}]
+        else:
+            blocks = []
+            for part in content or []:
+                kind = part.get("type")
+                if kind == "text" and part.get("text"):
+                    blocks.append({"type": "text", "text": part["text"]})
+                elif kind == "image_url":
+                    url = (part.get("image_url") or {}).get("url", "")
+                    head, _, data = url.partition(",")
+                    if data:
+                        media = head[5:].split(";")[0] if head.startswith("data:") else "image/png"
+                        blocks.append({"type": "image",
+                                       "source": {"type": "base64", "media_type": media or "image/png", "data": data}})
+        if blocks:
+            out.append({"role": "assistant" if role == "assistant" else "user", "content": blocks})
+    system_text = "\n\n".join(system_parts)
+    if not system_text:
+        return None, out
+    if cache_system:
+        return [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}], out
+    return system_text, out
+
+
+def _anthropic_request(model: str, messages: list[dict], max_tokens: int, stop_sequences: list[str],
+                       reasoning_effort: str, enable_caching: bool) -> dict:
+    """The keyword arguments for client.beta.messages.stream(): no sampling (current Claude models reject
+    temperature / top_p / top_k), effort and adaptive thinking where the model takes them, refusal fallbacks
+    where the API offers them."""
+    m = (model or "").lower()
+    system, msgs = _anthropic_messages(messages, cache_system=enable_caching)
+    effort = _anthropic_effort(m, reasoning_effort)
+    tokens = int(max_tokens)
+    if _ANTHROPIC_ADAPTIVE_RE.match(m):
+        tokens = min(tokens + _ANTHROPIC_THINKING_ROOM.get(effort, 16000), _ANTHROPIC_MAX_TOKENS)
+    req: dict[str, Any] = {"model": model, "max_tokens": tokens, "messages": msgs}
+    if system is not None:
+        req["system"] = system
+    if stop_sequences:
+        req["stop_sequences"] = list(stop_sequences)
+    if _ANTHROPIC_ADAPTIVE_RE.match(m):
+        # Thinking runs on these models anyway; "summarized" makes it readable for the node face.
+        req["thinking"] = {"type": "adaptive", "display": "summarized"}
+    if effort:
+        req["output_config"] = {"effort": effort}
+    if _ANTHROPIC_FALLBACK_RE.match(m):
+        # A declined request is re-run on a model the API picks by refusal category, in the same call.
+        req["betas"] = [_ANTHROPIC_FALLBACK_BETA]
+        req["fallbacks"] = "default"
+    return req
+
+
+def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict], max_tokens: int,
+                    stop_sequences: list[str], timeout: float, reasoning_effort: str = "low",
+                    enable_caching: bool = False) -> str:
+    """One Messages API call through the official SDK, streamed (long prompts and high max_tokens stay clear
+    of the SDK's non-streaming limit). Returns the text; figures go to _note_run."""
+    if not model or model.startswith("<"):
+        raise RuntimeError(f"Invalid model: {model!r}. Pick a real model from the dropdown.")
+    req = _anthropic_request(model, messages, max_tokens, stop_sequences, reasoning_effort, enable_caching)
+    effort = (req.get("output_config") or {}).get("effort")
+    if effort in ("high", "xhigh") and timeout < _HIGH_EFFORT_TIMEOUT:
+        print(f"[Luna-LLMPromptAPI] effort={effort}: timeout raised {timeout:.0f}s -> {_HIGH_EFFORT_TIMEOUT:.0f}s")
+        timeout = _HIGH_EFFORT_TIMEOUT
+    client = _anthropic_client(api_key, base_url, timeout=timeout)  # raises a clear error without the SDK
+    import anthropic
+    start = time.perf_counter()
+    try:
+        with client.beta.messages.stream(**req) as stream:
+            msg = stream.get_final_message()
+    except anthropic.AuthenticationError:
+        raise RuntimeError("Anthropic rejected the API key (401): check ANTHROPIC_API_KEY.") from None
+    except anthropic.PermissionDeniedError as e:
+        raise RuntimeError(f"Anthropic: the key may not use {model} (403): {e.message}") from None
+    except anthropic.NotFoundError as e:
+        raise RuntimeError(f"Anthropic: model {model!r} not found (404): {e.message}") from None
+    except anthropic.RateLimitError as e:
+        raise RuntimeError(f"Anthropic rate limit or credit limit (429): {e.message}") from None
+    except anthropic.BadRequestError as e:
+        raise RuntimeError(f"Anthropic refused the request (400): {e.message}") from None
+    except anthropic.APIStatusError as e:
+        raise RuntimeError(f"Anthropic API error {e.status_code}: {e.message}") from None
+    except anthropic.APITimeoutError:
+        raise RuntimeError(f"Anthropic did not answer within {timeout:.0f}s.") from None
+    except anthropic.APIConnectionError as e:
+        raise RuntimeError(f"Cannot reach the Anthropic API: {e}") from None
+    except Exception as e:  # a connection dropped mid-stream comes up as the HTTP library's own error
+        raise RuntimeError(f"The Anthropic stream failed: {type(e).__name__}: {e}") from None
+    elapsed = max(time.perf_counter() - start, 1e-6)
+
+    texts, thoughts = [], []
+    for block in msg.content or []:
+        kind = getattr(block, "type", "")
+        if kind == "text":
+            texts.append(block.text)
+        elif kind == "thinking" and getattr(block, "thinking", ""):
+            thoughts.append(block.thinking)
+        elif kind == "fallback":
+            # What came before belongs to the model that declined: keep only what follows the switch.
+            texts.clear()
+            thoughts.clear()
+            print(f"[Luna-LLMPromptAPI] Anthropic: {block.from_.model} declined; {block.to.model} answered.")
+    stop = str(msg.stop_reason or "")
+    if stop == "refusal":
+        details = getattr(msg, "stop_details", None)
+        cat = getattr(details, "category", None) or "unspecified"
+        why = getattr(details, "explanation", None) or ""
+        raise RuntimeError(f"Anthropic declined the request (refusal, category {cat})" + (f": {why}" if why else "."))
+    if stop == "max_tokens":
+        print(f"[Luna-LLMPromptAPI] Anthropic stopped at max_tokens={req['max_tokens']} (thinking included); "
+              "the reply may be cut off.")
+    u = msg.usage
+    cache_read = getattr(u, "cache_read_input_tokens", None) or 0
+    cache_write = getattr(u, "cache_creation_input_tokens", None) or 0
+    tokens_in = (u.input_tokens or 0) + cache_read + cache_write
+    cache_note = f", cache read={cache_read}, cache write={cache_write}" if (cache_read or cache_write) else ""
+    served = msg.model or model
+    print(f"[Luna-LLMPromptAPI] Anthropic | {served} | effort={effort or 'model default'} | "
+          f"input={tokens_in}, output={u.output_tokens}{cache_note}, stop={stop}, time={elapsed:.2f}s")
+    _note_run(seconds=round(elapsed, 2), tokens_in=tokens_in, tokens_out=u.output_tokens, served=served,
+              finish=stop, reasoning="\n\n".join(thoughts).strip())
+    return "".join(texts).strip()
+
+
+# ---------------------------------------------------------------------------
 # Image / video message builders
 # ---------------------------------------------------------------------------
 
@@ -2649,6 +2877,11 @@ def write_prompt_api(
         raw = _send_agy_cli(model_name, messages, float(timeout_seconds), reasoning_effort,
                             audio=[(b, "wav") if isinstance(b, bytes) else (b[1], "wav", b[0])
                                    for b in audio_clips])
+    elif _cli == "anthropic":
+        raw = _send_anthropic(
+            base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
+            max_tokens=int(max_tokens), stop_sequences=stops, timeout=float(timeout_seconds),
+            reasoning_effort=reasoning_effort, enable_caching=bool(enable_caching))
     elif _cli == "lmstudio":
         raw = _send_lmstudio(
             base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
@@ -2789,14 +3022,14 @@ class LLMPromptAPINode(io.ComfyNode):
             display_name="Luna-LLMPromptAPI",
             category="Luna-LLM-Tools",
             description=(
-                "Prompt writing with cloud models (Gemini, Grok, OpenAI), local models through "
+                "Prompt writing with cloud models (Gemini, Grok, OpenAI, Anthropic Claude), local models through "
                 "LM Studio, your subscriptions (Claude Max, Codex, SuperGrok, Gemini via "
                 "Antigravity) or any OpenAI-compatible server. Outputs positive / negative."
             ),
             inputs=[
                 # ===== BASIC =====
                 io.Combo.Input("provider", options=providers, default=default_provider,
-                               tooltip="Which backend to call. Gemini / Grok / OpenAI = cloud APIs (need an API key in an env var or a .env at the ComfyUI root). LM Studio = local models through LM Studio's server (127.0.0.1:1234). Claude (Max), Codex (ChatGPT), Grok (SuperGrok), Gemini (Antigravity) = your subscriptions through their CLIs. Custom = any OpenAI-compatible endpoint (set server_url)."),
+                               tooltip="Which backend to call. Gemini / Grok / OpenAI / Anthropic = cloud APIs (need an API key in an env var or a .env at the ComfyUI root; Anthropic reads ANTHROPIC_API_KEY and spends your API credit, not the Claude Max subscription). LM Studio = local models through LM Studio's server (127.0.0.1:1234). Claude (Max), Codex (ChatGPT), Grok (SuperGrok), Gemini (Antigravity) = your subscriptions through their CLIs. Custom = any OpenAI-compatible endpoint (set server_url)."),
                 io.Combo.Input("model_name", options=model_options,
                                tooltip="Available models. Gemini fetches your account's accessible models. Grok shows the curated list (no /models endpoint). Refreshes when the provider changes."),
                 io.String.Input("server_url", default="",
@@ -2819,7 +3052,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("split_output", default=True,
                                  tooltip="ON splits a 'positive | negative' result into the two outputs. OFF = full text on positive, negative empty. Uses the same bulletproof marker contract as the GGUF node."),
                 io.Int.Input("max_tokens", default=4096, min=64, max=32000,
-                             tooltip="Ceiling on the reply length, not a target — the model stops when it is done. Rough sizes: an H3 prompt at 350-500 words is ~800-1200 tokens; a Vision Reader block is ~150 per image. 4096 covers both with room to spare. Raise it only for long multi-scene lists. Too LOW is the dangerous direction — the reply is cut off mid-sentence."),
+                             tooltip="Ceiling on the reply length, not a target — the model stops when it is done. Rough sizes: an H3 prompt at 350-500 words is ~800-1200 tokens; a Vision Reader block is ~150 per image. 4096 covers both with room to spare. Raise it only for long multi-scene lists. Too LOW is the dangerous direction — the reply is cut off mid-sentence. Anthropic: thinking tokens count against the limit, so the node adds room for them by effort (8k at low up to 48k at xhigh); only tokens produced are billed."),
                 io.Int.Input("seed", default=0, min=0, max=2**32 - 1,
                              tooltip="Random seed. 0 = non-deterministic (the provider picks). Cloud APIs treat this as best-effort."),
 
@@ -2841,7 +3074,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Combo.Input("gemini_thinking_level", options=["None", "low", "medium", "high"], default="None", advanced=True,
                                tooltip="GEMINI 3 ONLY, all tiers. Reasoning depth; None = 'low', the nearest thing to off and the right choice for prompt writing. Ignored unless the model is a Gemini 3 — see the budget widget above."),
                 io.Boolean.Input("enable_caching", default=False, advanced=True,
-                                 tooltip="Gemini only. Caches the stable prefix (system + style + canvas) to cut cost on repeated variations. Needs a ~1024+ token prefix."),
+                                 tooltip="Gemini and Anthropic. Caches the stable prefix to cut cost on repeated variations: Gemini the system + style + canvas, Anthropic the system prompt (the preset), kept 5 minutes; on Anthropic writing the cache costs 1.25x once and each read 0.1x. Needs a ~1024+ token prefix (up to 4096 on some Claude models)."),
                 io.Boolean.Input("disable_thinking", default=True, advanced=True,
                                  tooltip="Strips any <think> reasoning from the OUTPUT as a safety net. For Gemini, set the thinking budget/level to 0/None to disable at the source."),
                 io.Int.Input("timeout_seconds", default=120, min=5, max=600, advanced=True,
@@ -2856,7 +3089,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("auto_settings", default=True, advanced=True,
                                  tooltip="ON = the node sets temperature / top_p / top_k / presence_penalty to the official values for the chosen model family, every run, ignoring the sliders above. Gemma 4: 1.0 / 0.95 / 64. Qwen 3 instruct: 0.7 / 0.8 / 20. Qwen-VL: 0.7 / 0.9 / 20. Gemini, Grok and OpenAI have no published table - for those the sliders are used as-is and the console says so. OFF = your slider values always."),
                 io.Combo.Input("reasoning_effort", options=["none", "low", "medium", "high", "xhigh", "default"], default="low", advanced=True,
-                               tooltip="GROK 4.5 / 4.6 / 4.20-multi-agent and OPENAI GPT-5.6 only; ignored by Gemini and everything else.\n\nGROK: reasoning CANNOT be turned off - 'low' is the floor and the right pick for prompt writing, so it is the default. 'none' is clamped to 'low'. 'xhigh' needs grok-4.6+; on 4.5 the node sends 'high'. 'default' sends NOTHING and lets xAI pick, which is 'high' - that cost 75-110s per prompt on grok-4.6 (2026-08-29), so choose it deliberately.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
+                               tooltip="GROK 4.5 / 4.6 / 4.20-multi-agent, OPENAI GPT-5.6 and ANTHROPIC (Claude) only; ignored by Gemini and everything else.\n\nGROK: reasoning CANNOT be turned off - 'low' is the floor and the right pick for prompt writing, so it is the default. 'none' is clamped to 'low'. 'xhigh' needs grok-4.6+; on 4.5 the node sends 'high'. 'default' sends NOTHING and lets xAI pick, which is 'high' - that cost 75-110s per prompt on grok-4.6 (2026-08-29), so choose it deliberately.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
 
                 # ===== Optional connections =====
                 io.String.Input("style", optional=True, force_input=True,

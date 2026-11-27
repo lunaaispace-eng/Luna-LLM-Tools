@@ -6,6 +6,8 @@ numpy
 PyYAML
 # Gemini: Luna-LLMPromptAPI (Gemini provider), Luna-GeminiImage, Luna-GeminiOmniVideo.
 google-genai
+# Anthropic (Claude API): Luna-LLMPromptAPI's Anthropic provider.
+anthropic
 # Optional, only when audio is wired into a prompt writer.
 soundfile
 torchaudio
