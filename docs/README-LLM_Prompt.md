@@ -549,7 +549,7 @@ Preset files live in:
 prompts/*.md
 ```
 
-Current library size: 24 Markdown presets.
+Current library size: 26 Markdown presets.
 
 Each file can include YAML frontmatter:
 
@@ -579,6 +579,7 @@ illustrious.md
 image_analysis.md
 image_caption.md
 image_edit.md
+Krea2_Architect.md
 MinimaxH3_I2V_Architect.md
 MinimaxH3_i2v_Vision.md
 MinimaxH3_Image_Edit.md
