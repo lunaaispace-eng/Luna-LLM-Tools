@@ -42,8 +42,8 @@ This pack is aimed at image and video generation workflows where an LLM turns a 
 | `Luna-LLMPrompt` | Local GGUF prompt generation through `llama-cpp-python`. Supports Qwen, Gemma, Llama-style models, vision projectors, image/reference/video/audio inputs, model-family presets, and model caching. |
 | `Luna-LLMPromptAPI` | Prompt generation with cloud models (Gemini, Grok, OpenAI), local models through LM Studio, your subscriptions (Claude Max, Codex, SuperGrok, Gemini through Antigravity) or any OpenAI-compatible server. Same presets and output splitter as the local node; quality levels, a ⚙ panel, audio input on Gemini. |
 | `Luna-GeminiImage` | Google Gemini image generation and editing (Nano Banana Pro / Nano Banana 2.1 / Nano Banana 2) using your own `GEMINI_API_KEY`. Live model list, up to 4K, reference-image editing, multimodal text + thought-image outputs. |
-| `Luna-GeminiOmniVideo` | Google Gemini Omni text/image-to-video and video edit over the Interactions API, with your own `GEMINI_API_KEY`. |
-| `Luna-GPTImage` | OpenAI GPT Image generation and editing (gpt-image-2.5 flare / sunburst, gpt-image-2, 1.x) with your own `OPENAI_API_KEY`: free sizes up to 3840x2160, multi-image edit, MASK inpainting, transparent background. |
+| `Luna-GeminiOmniVideo` | Google Gemini Omni (`gemini-omni-1.2-flash`) text/image-to-video, video edit and extend over the Interactions API, 3–15 s, with your own `GEMINI_API_KEY`. |
+| `Luna-GPTImage` | OpenAI GPT Image generation and editing (gpt-image-2.6 and 2.5 flare / sunburst, gpt-image-2) with your own `OPENAI_API_KEY`: free sizes up to 3840x2160, multi-image edit, MASK inpainting, transparent background. |
 | `Luna-GrokImage` | Direct xAI Grok Imagine text-to-image using your own `XAI_API_KEY`. |
 | `Luna-GrokImageEdit` | Direct xAI Grok Imagine image edit. |
 | `Luna-GrokVideo` | Direct xAI Grok Imagine text/image-to-video. |
@@ -425,17 +425,21 @@ min_p, repeat_penalty, context_length, unload_after_run   (LM Studio)
   image models appear on their own.
 - `refresh_models` forces a re-query, and `model: auto` picks the best one your key can see.
 
-Models seen on a current key:
+Google's current image models (image-generation, pricing and deprecations pages, read 2026-12-04):
 
-| Model | Sizes | Reference images | Thinking |
-| --- | --- | --- | --- |
-| `gemini-3-pro-image` (Nano Banana Pro) | 1K / 2K / 4K | 14 | always on |
-| `gemini-nano-banana-2.1` (Nano Banana 2.1) | 1K / 2K / 4K | 14 | `minimal` / `medium` / `high` |
-| `gemini-3.1-flash-image` (Nano Banana 2, deprecated → 2.1) | 0.5K / 1K / 2K / 4K | 14 | `minimal` / `high` |
-| `gemini-3.1-flash-lite-image` | 1K | 14 | none |
-| `gemini-2.5-flash-image` (Nano Banana, legacy) | 1K | 3 | none |
+| Model | Sizes | Reference images | Thinking | Price per image |
+| --- | --- | --- | --- | --- |
+| `gemini-3-pro-image` (Nano Banana Pro) | 1K / 2K / 4K | 14 | always on | 1K/2K $0.134, 4K $0.24 |
+| `gemini-nano-banana-2.1` (Nano Banana 2.1, current) | 1K / 2K / 4K | 14 | `minimal` / `medium` / `high` | 1K $0.034, 2K $0.050, 4K $0.113 |
+| `gemini-3.1-flash-image` (Nano Banana 2, previous generation) | 0.5K / 1K / 2K / 4K | 14 | `minimal` / `high` | 0.5K $0.045 … 4K $0.151 |
+| `gemini-3.1-flash-lite-image` (Nano Banana 2 Lite) | 1K | 14 | `minimal` / `high` | 1K $0.034 |
+| `gemini-2.5-flash-image` (Nano Banana, legacy; shuts down 2027-03-15 → Flash Lite) | 1K | 3 | none | $0.039 |
 
-- Aspect ratios: `1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9`, or `auto` to let the model decide (which also lets an
+- The `-preview` ids (`gemini-3-pro-image-preview`, `nano-banana-pro-preview`, `gemini-3.1-flash-image-preview`) were
+  shut down 2026-06-25. If your key still lists one, it sits last in the dropdown and runs on its replacement, with a
+  note in `info`.
+- Aspect ratios: `1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9`, plus `1:4 4:1 1:8 8:1` on Nano Banana 2.1 and 3.1 Flash
+  Image (another model gets the nearest ratio, with a note), or `auto` to let the model decide (which also lets an
   edit inherit the aspect of its reference image).
 - Asking a model for a size it does not support is clamped down with a console note instead of failing the run.
 
@@ -456,9 +460,10 @@ Models seen on a current key:
 
 | Model | Objects (high-fidelity) | Character consistency | Style references |
 | --- | --- | --- | --- |
-| `gemini-3-pro-image` | 6 | 5 | not supported |
+| `gemini-3-pro-image` | 6 | 5 | 3 |
+| `gemini-nano-banana-2.1` | 10 | 4 | not listed |
 | `gemini-3.1-flash-image` | 10 | 4 | 3 |
-| `gemini-3.1-flash-lite-image` | 14 | not supported | not supported |
+| `gemini-3.1-flash-lite-image` | not tuned for several references | | |
 
 **Multimodal outputs.**
 - A Gemini image response is a stream of parts, not an image: one call can return interleaved text and several images,
@@ -483,17 +488,18 @@ image per call — so N images cost N times as much.
   growing `reference_images`, plus optional `width` / `height` from a size node (the output is then resized to exactly
   that size).
 
-| Model | Sizes | Quality | Transparent | `input_fidelity` |
-| --- | --- | --- | --- | --- |
-| `gpt-image-2.5-flare` (fast default) | any WxH, /16, up to 3840 | low … high, `xhigh`, `max` | yes | no |
-| `gpt-image-2.5-sunburst` (precision edits) | any WxH, /16, up to 3840 | low … high, `xhigh`, `max` | yes | no |
-| `gpt-image-2` | any WxH, /16, up to 3840 | low … high | **no** | no |
-| `gpt-image-1.5`, `gpt-image-1`, `chatgpt-image-latest` | 1024², 1536x1024, 1024x1536 | low … high | yes | yes |
-| `gpt-image-1-mini` | same three | low … high | yes | no |
+| Model | Sizes | Quality | Transparent |
+| --- | --- | --- | --- |
+| `gpt-image-2.6-flare` (fast default, 2026-11) | any WxH, /16, up to 3840 | low … high, `xhigh`, `max` | yes |
+| `gpt-image-2.6-sunburst` (detailed work) | any WxH, /16, up to 3840 | low … high, `xhigh`, `max` | yes |
+| `gpt-image-2.5-flare` / `-sunburst` | any WxH, /16, up to 3840 | low … high, `xhigh`, `max` | yes |
+| `gpt-image-2` (shuts down 2027-02-10 → 2.6) | any WxH, /16, up to 3840 | low … high | **no** |
 
-- `resolution` is a pixel budget for the free-size models (1K ≈ 1 MP, 2K ≈ 4 MP, 4K = 3840x2160); sizes are snapped to
-  the API's rules.
-- On the fixed-size models the nearest of the three sizes is used.
+- OpenAI shut down `gpt-image-1` (2026-10-23), `gpt-image-1.5`, `gpt-image-1-mini` and `chatgpt-image-latest`
+  (2026-12-01). They stay in the dropdown so saved workflows load, and run on `gpt-image-2.6-flare` (`gpt-image-1` on
+  `gpt-image-2.5-flare`), with a note in `info`. `input_fidelity` was theirs, so it is no longer sent.
+- `resolution` is a pixel budget (1K ≈ 1 MP, 2K ≈ 4 MP, 4K = 3840x2160); sizes are snapped to the API's rules.
+- `batch_count` goes up to 10 (the API's `n`).
 - Settings a model cannot take are lowered or dropped with a note in `info`, not failed.
 
 **Editing.**
@@ -505,35 +511,40 @@ image per call — so N images cost N times as much.
 - There is no seed in the API; `seed` only re-runs the node.
 
 **Billing is by tokens, not per image.**
-- `info` prints the cost computed from the response's `usage` (text in $5, image in $8, image out $30 per 1M on 2.5
-  and gpt-image-2).
+- `info` prints the cost computed from the response's `usage` (text in $5, image in $8, image out $30 per 1M on 2.6,
+  2.5 and gpt-image-2).
 - Output tokens are fixed per size and quality — at 1024x1024 on 2.5: low 196 (~$0.006), medium 439 (~$0.013), high
   1756 (~$0.053), xhigh 3122 (~$0.094), max 7024 (~$0.21).
 - Reference images bill as image input tokens.
-- `xhigh` / `max` are 2.5-only and are just more tokens and time, not a reasoning mode: the Images API rejects every
+- 2.6 uses more output tokens: one 2.6-flare low 1K generate cost $0.0248, about 4x 2.5's low.
+- `xhigh` / `max` (2.5 and 2.6) are just more tokens and time, not a reasoning mode: the Images API rejects every
   reasoning/thinking parameter.
 
 - **`prompt_rewriter` (opt-in, off by default)** sends the job through the Responses API: a mainline model
-  (`gpt-6-sol`, `gpt-5.6-sol`, …) reasons at `rewriter_effort`, rewrites the prompt and calls the image model as a
-  tool; the rewrite is shown in `info`.
+  (`gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol`, …) reasons at `rewriter_effort` (up to `max` on Sol
+  and Astra), rewrites the prompt and calls the image model as a tool; the rewrite is shown in `info`.
 - In a side-by-side on a text-heavy infographic it gave no measurable gain in text accuracy over a direct call and
   sometimes added unrequested detail, for extra mainline tokens and ~10 s — so it is a prompt expander, not a quality
   switch.
-- Mask edits always go direct.
+- Mask edits and the 2.6 models always go direct: OpenAI's image tool does not take 2.6.
 
 ## Luna-GeminiOmniVideo
 
-- Google's Omni video model (`gemini-omni-1.1-flash`; the preview model shuts down 2026-10-22 and was removed from the
-  list) through the Interactions API (Omni rejects `generateContent`).
-- Omni outputs **video only** — 10 s, 24 fps, with audio; there is no image output and no duration control.
-- Aspect `16:9` / `9:16`; resolution `360p` / `720p` / `1080p` / `4k` (360p ≈ $0.34 per clip, 720p ≈ $1.01).
+- Google's Omni video model (`gemini-omni-1.2-flash`, 2026-11) through the Interactions API (Omni rejects
+  `generateContent`). `gemini-omni-1.1-flash` was shut down 2026-12-03; a saved workflow that names it runs on 1.2.
+- Omni outputs **video only** — 24 fps, with audio; there is no image output.
+- `duration`: 3–15 s on generate (Google's default 10); on extend it is the seconds added, 3–10. A wired `seconds`
+  wins over it. It is not sent on edit.
+- Aspect `16:9` / `9:16`; resolution `360p` / `720p` / `1080p` / `4k` (1080p and 4k are upscaled). On 1.2 a 10 s clip
+  costs about $0.23 at 360p, $0.70 at 720p, $1.04 at 1080p, $2.09 at 4k.
 
-- `generate` — text, or up to 3 `reference_images` (one image = image-to-video).
+- `generate` — text, or up to 6 `reference_images`: one image = image-to-video, two with a prompt that describes the
+  move = first and last frame (3–10 s), more = references (up to 3 per character, 2 characters).
 - `edit video` — wire an earlier Omni node's `interaction_id` into `previous_interaction_id` to
   edit that clip server-side. Editing an *uploaded* clip is not offered in the EEA, Switzerland
   or the UK and comes back as `content_blocked` there.
 - `extend video` — needs the uploaded clip (Google rejects `previous_interaction_id` for
-  extend), so the same regional limit applies.
+  extend), so the same regional limit applies. The whole clip is capped at 30 s; edit takes clips up to 15 s.
 
 ## Grok Imagine API Key Nodes
 
@@ -561,20 +572,22 @@ Available Grok media nodes:
 - `Luna-GrokVideoEdit`
 - `Luna-GrokVideoExtend`
 
-Per-model limits (checked against the live API, 2026-10-04):
+Per-model limits (checked against the live API 2026-10-04; model list, voices and docs rechecked 2026-12-04):
 
 | Model | Notes |
 | --- | --- |
 | `grok-imagine-image` | $0.02. Edit takes up to 5 input images. |
 | `grok-imagine-image-2.0` | Resolution 1K / 1.5K / 2K, `quality` low / medium / auto; $0.04–0.08 by quality × resolution. Edit up to 5 images. |
-| `grok-imagine-image-quality` (alias `-pro`) | Edit up to 3 images. **Retires 2026-11-02**, then served as 2.0 at quality low. |
+| `grok-imagine-image-quality` (alias `-pro`) | Retired by xAI. Kept for saved workflows; sent as 2.0 at quality low. |
 | `grok-imagine-video-1.5` | Text/image-to-video up to 1080p ($0.08/s at 480p). Reference-to-video with up to **14** images and up to 3 voices, first/last frame and keyframes — all capped at 720p. |
-| `grok-imagine-video-1.5-lite` | Cheaper 1.5 tier (measured $0.02/s 480p, $0.03/s 720p, $0.14/s 1080p): text/image-to-video only. |
-| `grok-imagine-video` | $0.05/s. The only model xAI accepts for video edit (output ≤ 8.7 s, ≤ 720p) and extend (adds 2–10 s). |
+| `grok-imagine-video-1.5-lite` | Cheaper 1.5 tier (measured $0.02/s 480p, $0.03/s 720p, $0.14/s 1080p, upscaled from 720p): text/image-to-video only. |
+| `grok-imagine-video` | $0.05/s, 480p / 720p. The only model xAI accepts for video edit (output ≤ 8.7 s, ≤ 720p) and extend (adds 2–10 s). |
+
+- Video aspect ratios: `16:9 4:3 3:2 1:1 2:3 3:4 9:16 21:9 5:2` or `auto` (an image-to-video clip follows its image).
 
 - `Luna-GrokVideoFrames` (1.5): pin a `first_frame`, a `last_frame` (interpolates between
   the two) and up to 4 keyframes at given times (strictly inside the clip, 1/3 s grid).
-- `Grok Reference-to-Video`: `voice_1..3` pick from xAI's 26 preset voices (or
+- `Grok Reference-to-Video`: `voice_1..3` pick from xAI's 28 preset voices (or
   `custom_voice_ids`), referenced in the prompt as `<AUDIO_0>`…; images are `<IMAGE_0>`…; an
   optional `first_frame` is pinned as `<IMAGE_0>`.
 - Every Grok node turns `@image1`, `@image2`… in its prompt into `<IMAGE_0>`, `<IMAGE_1>`… in the order it sends

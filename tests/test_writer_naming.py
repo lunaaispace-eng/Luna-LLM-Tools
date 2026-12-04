@@ -366,24 +366,24 @@ class ApiNodeNamingTest(unittest.TestCase):
         self.assertNotIn("names no", out.getvalue())
 
     # ---- Luna-GeminiOmniVideo ----
-    def test_omni_counts_after_the_cut_to_three(self):
+    def test_omni_counts_after_the_cut_to_six(self):
         sent = {}
 
         def fake_request(method, url, key, body=None, timeout=0, raw=False):
             sent["body"] = body
             raise RuntimeError("stub")
-        refs = {f"reference_image_{i}": _pic() for i in range(1, 5)}
+        refs = {f"reference_image_{i}": _pic() for i in range(1, 8)}
         out = io.StringIO()
         with mock.patch.object(self.omni, "_resolve_api_key", lambda *a: "k"), \
                 mock.patch.object(self.omni, "_request", fake_request), contextlib.redirect_stdout(out), \
                 self.assertRaises(RuntimeError):
-            self.omni.GeminiOmniVideoNode.execute(prompt="@image3 waves at @image4", model="gemini-omni-1.1-flash",
+            self.omni.GeminiOmniVideoNode.execute(prompt="@image6 waves at @image7", model="gemini-omni-1.2-flash",
                                                   mode="generate", aspect_ratio="16:9", resolution="360p", seed=0,
                                                   reference_images=refs)
         parts = sent["body"]["input"]
-        self.assertEqual(sum(1 for p in parts if p["type"] == "image"), 3)
-        self.assertEqual(parts[-1]["text"], "Image 3 waves at the picture")
-        self.assertIn("[Luna-GeminiOmniVideo] @image4 names no picture: 3", out.getvalue())
+        self.assertEqual(sum(1 for p in parts if p["type"] == "image"), 6)
+        self.assertEqual(parts[-1]["text"], "Image 6 waves at the picture")
+        self.assertIn("[Luna-GeminiOmniVideo] @image7 names no picture: 6", out.getvalue())
 
     # ---- Grok ----
     def _grok(self, cls, **kw):

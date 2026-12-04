@@ -5,6 +5,9 @@ from __future__ import annotations
 # From OpenAI's pricing page, 2026-10-04. Cached-input discounts are not
 # applied (the Images API reports no cached split for these calls).
 OPENAI_RATES = {
+    # pricing page, read 2026-11-07. No out-token table yet, so the estimate is "after run". MEASURED 2026-11-07: one
+    # 2.6-flare low 1:1 1K generate cost $0.0248 (~4x 2.5's low), so the 2.5 table would underestimate it.
+    "gpt-image-2.6": (5.0, 8.0, 30.0),
     "gpt-image-2.5": (5.0, 8.0, 30.0),
     "gpt-image-2": (5.0, 8.0, 30.0),
     "gpt-image-1.5": (5.0, 8.0, 32.0),
@@ -21,6 +24,7 @@ _OUT_TOKEN_TABLES = {"gpt-image-2.5": OPENAI_OUT_TOKENS_1024}
 
 # USD per image, by output size.
 GEMINI_IMAGE_PRICES = {
+    "gemini-nano-banana-2.1": {"1K": .0336, "2K": .0504, "4K": .113},  # pricing page, read 2026-10-09 (R5)
     "gemini-3.1-flash-image": {"0.5K": .045, "1K": .067, "2K": .101, "4K": .151},
     "gemini-3.1-flash-lite-image": {"1K": .0336},
     "gemini-3-pro-image": {"1K": .134, "2K": .134, "4K": .24},

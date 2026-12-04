@@ -83,7 +83,7 @@ V3_ORDER = {
                         "system_instruction", "temperature", "top_p", "top_k", "thinking_level", "safety",
                         "response_mode", "include_thought_images", "timeout", "max_retries", "refresh_models", "refs"],
     "GeminiOmniVideoNode": ["prompt", "model", "mode", "aspect_ratio", "resolution", "seed", "reference_images",
-                            "video", "previous_interaction_id", "delivery", "timeout", "refs"],
+                            "video", "previous_interaction_id", "delivery", "timeout", "duration", "seconds", "refs"],
 }
 
 FEEDERS = ("Luna-ImageLoader `refs`", "Luna-H3-AssetLoader `refs`", "Luna-H3-RefsOut `refs`")
@@ -342,7 +342,7 @@ class GeminiImageRefsTest(_Base):
 
 
 class OmniRefsTest(_Base):
-    def omni_run(self, prompt, refs=None, reference_images=None):
+    def omni_run(self, prompt, refs=None, reference_images=None, **kw):
         sent = {}
 
         def fake_request(method, url, key, body=None, timeout=0, raw=False):
@@ -353,24 +353,46 @@ class OmniRefsTest(_Base):
                 mock.patch.object(self.omni, "_request", fake_request), \
                 mock.patch.object(self.omni, "_png_b64", _size), contextlib.redirect_stdout(out), \
                 self.assertRaises(RuntimeError):
-            self.omni.GeminiOmniVideoNode.execute(prompt=prompt, model="gemini-omni-1.1-flash", mode="generate",
-                                                  aspect_ratio="16:9", resolution="360p", seed=0,
-                                                  reference_images=reference_images, refs=refs)
+            self.omni.GeminiOmniVideoNode.execute(**{"prompt": prompt, "model": "gemini-omni-1.2-flash",
+                                                     "mode": "generate", "aspect_ratio": "16:9", "resolution": "360p",
+                                                     "seed": 0, "reference_images": reference_images, "refs": refs,
+                                                     **kw})
+        self.last_body = sent["body"]
         parts = sent["body"]["input"]
+        if isinstance(parts, str):   # text only: the documented bare-string form
+            return [], parts, out.getvalue()
         return [p["data"] for p in parts if p["type"] == "image"], parts[-1]["text"], out.getvalue()
 
-    def test_four_refs_three_sent_the_fourth_not_sent(self):
-        images, prompt, console = self.omni_run("@image3 waves at @image4", refs=self.refs([11, 12, 13, 14]))
-        self.assertEqual(images, ["11x10", "12x10", "13x10"])
-        self.assertEqual(prompt, "Image 3 waves at the picture")
+    def test_seven_refs_six_sent_the_seventh_not_sent(self):
+        images, prompt, console = self.omni_run("@image6 waves at @image7", refs=self.refs([11, 12, 13, 14, 15, 16, 17]))
+        self.assertEqual(images, ["11x10", "12x10", "13x10", "14x10", "15x10", "16x10"])
+        self.assertEqual(prompt, "Image 6 waves at the picture")
         self.assertIn("[Luna-GeminiOmniVideo] 1 reference picture(s) dropped", console)
-        self.assertIn("@image4 is not sent to the model as a reference", console)
+        self.assertIn("@image7 is not sent to the model as a reference", console)
         console.encode("ascii")
 
     def test_refs_push_the_wired_ones_out_first(self):
-        images, _, _ = self.omni_run("x", refs=self.refs([11, 12]),
-                                     reference_images={"reference_image_1": _pic(20), "reference_image_2": _pic(21)})
-        self.assertEqual(images, ["11x10", "12x10", "20x10"])
+        wired = {f"reference_image_{i}": _pic(20 + i) for i in range(1, 6)}
+        images, _, _ = self.omni_run("x", refs=self.refs([11, 12]), reference_images=wired)
+        self.assertEqual(images, ["11x10", "12x10", "21x10", "22x10", "23x10", "24x10"])
+
+    def test_retired_1_1_goes_out_as_1_2_with_duration(self):
+        self.omni_run("x", model="gemini-omni-1.1-flash", duration=7)
+        self.assertEqual(self.last_body["model"], "gemini-omni-1.2-flash")
+        self.assertEqual(self.last_body["response_format"]["duration"], 7)
+
+    def test_duration_from_seconds_and_kept_to_the_mode(self):
+        self.omni_run("x", seconds=4.2)
+        self.assertEqual(self.last_body["response_format"]["duration"], 5)
+        self.omni_run("x", seconds=40.0)
+        self.assertEqual(self.last_body["response_format"]["duration"], 15)
+
+    def test_no_duration_on_edit_extend_kept_to_ten(self):
+        self.omni_run("x", mode="edit video", previous_interaction_id="abc", duration=12)
+        self.assertNotIn("duration", self.last_body["response_format"])
+        with mock.patch.object(self.omni, "_upload_video", lambda *a: ("files/x", "uri://x")),                 mock.patch.object(self.omni, "_delete_file", lambda *a: None):
+            self.omni_run("x", mode="extend video", video=object(), duration=12)
+        self.assertEqual(self.last_body["response_format"]["duration"], 10)
 
 
 class GrokRefsTest(_GrokRun):

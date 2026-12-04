@@ -32,8 +32,18 @@ Also live, same day:
     the UK; this is most likely that restriction surfacing under a misleading
     message. Not proven — the upload path is kept for keys outside the region.
 
-Docs-only: max 3 reference images; one edit/extend video of at most 10 s as a
-Files-API URI (never base64); extend appends 3-10 s up to 40 s total.
+Docs-only: one edit/extend video as a Files-API URI (never base64).
+
+Model update, 2026-12-04 (docs: aistudio.google.com/docs/omni, deprecations, pricing; not run live):
+  - gemini-omni-1.2-flash (2026-11-05) is current. gemini-omni-1.1-flash shut down 2026-12-03 and Google routes it
+    to 1.2; it stays in the list for saved workflows and is sent as 1.2, with a note.
+  - response_format.duration: whole seconds 3-15, default 10, on generate; on extend it is the seconds ADDED,
+    3-10. The docs are silent on edit, so it is not sent there. Clips were 10 s before this field.
+  - Up to 6 reference images (3 per character, 2 characters). Edit input clips up to 15 s. Extend caps the
+    whole clip at 30 s. Two images + a prompt describing the move = first / last frame (duration 3-10 s).
+  - 1080p and 4k are upscaled. Price on 1.2: $12 per 1M output video tokens, ~$0.023/s 360p, ~$0.07/s 720p,
+    ~$0.10/s 1080p, ~$0.21/s 4k.
+  - Not added: reference videos (3 s clips, new generation only; the docs do not show the request shape).
 
 Key from GEMINI_API_KEY via the same env/.env resolver as the other nodes —
 never a widget, never in the workflow.
@@ -55,7 +65,7 @@ from PIL import Image
 
 from comfy_api.latest import io
 
-from .api_refs import at_replace, place_refs, refs_tip
+from .api_refs import at_replace, place_refs, refs_tip, seconds_duration, seconds_tip
 from .llm_prompt_api_node import _resolve_api_key, _comfyui_root
 
 _BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -63,12 +73,16 @@ _BASE = "https://generativelanguage.googleapis.com/v1beta"
 # ListModels lists it with generateContent — which is wrong; it rejects
 # generateContent. gemini-omni-flash-preview removed 2026-10-12: it shuts down
 # 2026-10-22 with 1.1 as its replacement (Gemini API deprecations page).
-OMNI_MODELS = ["gemini-omni-1.1-flash"]
+OMNI_MODELS = ["gemini-omni-1.2-flash", "gemini-omni-1.1-flash"]
+# Shut down by Google (deprecations page, read 2026-12-04): model -> (date, replacement).
+_RETIRED = {"gemini-omni-1.1-flash": ("2026-12-03", "gemini-omni-1.2-flash")}
 ASPECT_RATIOS = ["16:9", "9:16"]
 RESOLUTIONS = ["360p", "720p", "1080p", "4k"]
 MODES = ["generate", "edit video", "extend video"]
 DELIVERY = ["auto", "inline", "uri"]
-MAX_REFS = 3
+MAX_REFS = 6
+DUR_MIN, DUR_MAX, DUR_DEFAULT = 3, 15, 10
+EXTEND_MIN, EXTEND_MAX = 3, 10
 
 
 # ---------------------------------------------------------------------------
@@ -216,31 +230,34 @@ class GeminiOmniVideoNode(io.ComfyNode):
             description=(
                 "Google Gemini Omni video generation, image-to-video, edit and "
                 "extend with your own GEMINI_API_KEY, over the Interactions API. "
-                "Omni outputs VIDEO only (10 s, 24 fps, with audio) — it has no "
-                "image output and no duration control."
+                "Omni outputs VIDEO only (3-15 s, 24 fps, with audio) — it has no "
+                "image output."
             ),
             inputs=[
                 io.String.Input(
                     "prompt", multiline=True, default="",
                     tooltip="What to generate, or how to change the input video. Point at a reference "
                             "with @image1, @image2 ...: N is its place among the images sent (slot order, "
-                            "at most 3); it is sent as 'Image N'. An @ name with no such image, or @video1 "
+                            "at most 6); it is sent as 'Image N'. An @ name with no such image, or @video1 "
                             "(this model has no clip tag), is sent as words, with a warning in the console. With "
                             "`refs` wired and its loader's @ names, @imageN is the loader's card N instead."),
-                io.Combo.Input("model", options=OMNI_MODELS, default=OMNI_MODELS[0]),
+                io.Combo.Input("model", options=OMNI_MODELS, default=OMNI_MODELS[0],
+                               tooltip="1.2 flash (2026-11) is current. 1.1 flash was shut down "
+                                       "2026-12-03; a saved workflow that names it runs on 1.2."),
                 io.Combo.Input(
                     "mode", options=MODES, default="generate",
                     tooltip="generate: text or reference images -> video. "
-                            "edit video: change the connected clip (<=10 s). "
-                            "extend video: append 3-10 s to it (40 s cap). "
+                            "edit video: change the connected clip (<=15 s). "
+                            "extend video: append 3-10 s to it (30 s cap). "
                             "Edit/extend are not offered in the EEA, CH or UK."),
                 io.Combo.Input("aspect_ratio", options=ASPECT_RATIOS, default="16:9",
                                tooltip="Omni accepts only 16:9 and 9:16."),
                 io.Combo.Input(
                     "resolution", options=RESOLUTIONS, default="720p",
-                    tooltip="360p ~$0.34 per 10 s clip, 720p ~$1.01 (live token "
-                            "counts). 1080p/4k cost more and go out as a file "
-                            "download when delivery is auto."),
+                    tooltip="1.2 per 10 s: 360p ~$0.23, 720p ~$0.70, 1080p ~$1.04, "
+                            "4k ~$2.09 (Google's pricing page). 1080p / 4k are "
+                            "upscaled and go out as a file download when delivery "
+                            "is auto."),
                 io.Int.Input(
                     "seed", default=0, min=0, max=0x7FFFFFFF, control_after_generate=True,
                     tooltip="Re-run trigger only. Omni takes no seed field — its "
@@ -251,12 +268,14 @@ class GeminiOmniVideoNode(io.ComfyNode):
                         input=io.Image.Input("ref"),
                         prefix="reference_image_", min=0, max=MAX_REFS,
                     ),
-                    tooltip="Optional. Up to 3 images: one = image-to-video (start "
-                            "frame / subject), several = references. Sockets grow "
-                            "as you connect them."),
+                    tooltip="Optional. Up to 6 images: one = image-to-video (start "
+                            "frame / subject); two with a prompt that describes the "
+                            "move = first and last frame (3-10 s); several = "
+                            "references, up to 3 per character for 2 characters. "
+                            "Sockets grow as you connect them."),
                 io.Video.Input(
                     "video", optional=True,
-                    tooltip="Required for edit / extend. One clip, at most 10 s. "
+                    tooltip="Required for edit / extend. One clip, at most 15 s. "
                             "Uploaded to the Gemini Files API and deleted afterwards."),
                 io.String.Input(
                     "previous_interaction_id", default="", optional=True,
@@ -270,6 +289,16 @@ class GeminiOmniVideoNode(io.ComfyNode):
                             "file download for 1080p/4k (Google advises file "
                             "delivery above ~4 MB)."),
                 io.Int.Input("timeout", default=600, min=60, max=1800, step=30),
+                # Added 2026-12-04 (Omni's response_format.duration). Optional, so its widget value comes after
+                # previous_interaction_id, the last one before: saved widget positions are unchanged.
+                io.Int.Input(
+                    "duration", default=DUR_DEFAULT, min=DUR_MIN, max=DUR_MAX, optional=True,
+                    tooltip="Seconds. generate: the clip length, 3-15 (Google's default 10). "
+                            "extend video: the seconds ADDED, 3-10. Not sent on edit video "
+                            "(Google documents it only for generate and extend). It wins over "
+                            "a length written in the prompt."),
+                io.Float.Input("seconds", optional=True, force_input=True,
+                               tooltip=seconds_tip(DUR_MIN, DUR_MAX)),
                 # Added last: a socket-only input, so saved widget positions are unchanged.
                 io.Custom("LUNA_H3_REFS").Input(
                     "refs", optional=True, tooltip=refs_tip("the reference images", MAX_REFS)),
@@ -286,16 +315,29 @@ class GeminiOmniVideoNode(io.ComfyNode):
     @classmethod
     def execute(cls, prompt, model, mode, aspect_ratio, resolution, seed,
                 reference_images=None, video=None, previous_interaction_id="",
-                delivery="auto", timeout=600, refs=None) -> io.NodeOutput:
+                delivery="auto", timeout=600, refs=None, duration=DUR_DEFAULT,
+                seconds=None) -> io.NodeOutput:
         key = _resolve_api_key("Gemini", "")
         if not key:
             raise RuntimeError(
                 "No Gemini API key found. Set GEMINI_API_KEY or add it to "
                 f"{_comfyui_root() / '.env'} — it is never stored in the workflow.")
         prompt = (prompt or "").strip()
+        notes = []
+        if model in _RETIRED:
+            day, new = _RETIRED[model]
+            notes.append(f"{model} was shut down by Google on {day} - sent {new}")
+            model = new
+        if mode == "extend video":
+            duration = seconds_duration("Luna-GeminiOmniVideo", seconds, duration, EXTEND_MIN, EXTEND_MAX)
+            if not EXTEND_MIN <= int(duration) <= EXTEND_MAX:
+                notes.append(f"extend adds {EXTEND_MIN}-{EXTEND_MAX} s - {duration} s sent as "
+                             f"{max(EXTEND_MIN, min(EXTEND_MAX, int(duration)))}")
+                duration = max(EXTEND_MIN, min(EXTEND_MAX, int(duration)))
+        else:
+            duration = seconds_duration("Luna-GeminiOmniVideo", seconds, duration, DUR_MIN, DUR_MAX)
         # The refs pictures first, then the wired ones, cut to MAX_REFS (the wired ones dropped first, a warning).
         refs, naming = place_refs("Luna-GeminiOmniVideo", refs, _collect_refs(reference_images), MAX_REFS)
-        notes = []
         if len(refs) > MAX_REFS:
             notes.append(f"{len(refs)} reference images connected; only the first "
                          f"{MAX_REFS} are sent")
@@ -349,6 +391,8 @@ class GeminiOmniVideoNode(io.ComfyNode):
                     "resolution": resolution, "delivery": delivery,
                 },
             }
+            if mode != "edit video":
+                body["response_format"]["duration"] = int(duration)
             if prev_id and mode != "generate":
                 body["previous_interaction_id"] = prev_id
             if mode == "extend video":
@@ -379,7 +423,8 @@ class GeminiOmniVideoNode(io.ComfyNode):
         info = "\n".join([
             f"model      : {model}",
             f"mode       : {mode}",
-            f"format     : {aspect_ratio} {resolution} (delivery {how})",
+            f"format     : {aspect_ratio} {resolution} (delivery {how})"
+            + ("" if mode == "edit video" else f", {int(duration)} s" + (" added" if mode == "extend video" else "")),
             f"refs sent  : {len(refs)}",
             f"bytes      : {len(data):,}",
             f"usage      : {json.dumps(usage)[:300]}",

@@ -38,14 +38,27 @@ from .api_refs import (REFS_TIP_NONE, at_replace, place_refs, refs_not_sent, ref
 XAI_BASE_URL = "https://api.x.ai/v1"
 _KEY_NAMES = ("XAI_API_KEY", "GROK_API_KEY")
 
-# grok-imagine-image-pro is now an ALIAS of grok-imagine-image-quality on xAI's
-# /v1/image-generation-models (checked 2026-10-04). Kept so saved workflows
-# still validate. Edit input caps: image / 2.0 = 5, quality / pro = 3 (live).
-_IMAGE_MODELS = ["grok-imagine-image-2.0", "grok-imagine-image-quality", "grok-imagine-image-pro", "grok-imagine-image"]
+# Checked 2026-12-04: /v1/image-generation-models on the user's key lists only grok-imagine-image and
+# grok-imagine-image-2.0; xAI's release notes (Nov 2026) say -quality and -pro are "now served by
+# grok-imagine-image-2.0-low". Both stay last in the list so saved workflows validate, and are sent as
+# 2.0 at quality low (_RETIRED_IMAGE). Edit input cap: 5 (docs and live).
+_IMAGE_MODELS = ["grok-imagine-image-2.0", "grok-imagine-image", "grok-imagine-image-quality", "grok-imagine-image-pro"]
+_RETIRED_IMAGE = {"grok-imagine-image-quality": "grok-imagine-image-2.0",
+                  "grok-imagine-image-pro": "grok-imagine-image-2.0"}
+
+
+def _image_model(node_id: str, model: str) -> tuple[str, bool]:
+    """(model sent, whether quality must be low) - a retired id goes out as 2.0 at quality low."""
+    new = _RETIRED_IMAGE.get(model)
+    if not new:
+        return model, False
+    print(f"[{node_id}] {model} is retired by xAI - sent {new} at quality low")
+    return new, True
 # 21:9 and 5:2 appended 2026-10-04 from xAI's image docs (docs-only, not probed).
 _IMAGE_AR = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "9:19.5", "19.5:9", "9:20", "20:9", "1:2", "2:1",
              "21:9", "5:2"]
-_VIDEO_AR = ["auto", "16:9", "4:3", "3:2", "1:1", "2:3", "3:4", "9:16"]
+# 21:9 and 5:2 appended 2026-12-04 from xAI's video overview (all three models; docs-only, not probed).
+_VIDEO_AR = ["auto", "16:9", "4:3", "3:2", "1:1", "2:3", "3:4", "9:16", "21:9", "5:2"]
 
 # grok-imagine-video-1.5 is the current generation; the unversioned model is the
 # older, cheaper one. 1.5 is the ONLY model that does reference-to-video, and the
@@ -80,7 +93,9 @@ _VIDEO_RES = ["480p", "720p", "1080p"]
 _MAX_REFS = 14
 _VOICES = ["ara", "eve", "leo", "rex", "sal", "carina", "zagan", "helix", "orion", "luna",
            "iris", "altair", "zenith", "perseus", "helios", "lux", "kepler", "rigel", "cosmo",
-           "celeste", "ursa", "sirius", "lumen", "castor", "naksh", "atlas"]
+           "celeste", "ursa", "sirius", "lumen", "castor", "naksh", "atlas",
+           # GET /v1/tts/voices on the user's key, 2026-12-04: 28 voices, these two new.
+           "aurora", "liora"]
 _VOICE_OPTS = ["none"] + _VOICES
 
 
@@ -378,9 +393,9 @@ class GrokImageAPINode:
                 "tooltip": "1.5K added with Image 2.0 (Aug 2026). 2.0 price by quality "
                            "x resolution: low $0.04/0.05/0.06, medium $0.06/0.07/0.08."}),
             "quality": (["default", "low", "medium", "auto"], {
-                "tooltip": "'default' sends nothing (= auto). -quality/-pro do not take it. "
-                           "Note: -quality and -pro retire 2026-11-02 and are then served "
-                           "as 2.0 at quality=low."}),
+                "tooltip": "'default' sends nothing (= auto: low for generation). "
+                           "-quality and -pro are retired by xAI and go out as 2.0 at "
+                           "quality low, whatever this says."}),
             "seed": _SEED,
             "timeout_seconds": ("INT", {"default": 120, "min": 10, "max": 600}),
         }, "optional": {
@@ -399,18 +414,18 @@ class GrokImageAPINode:
             aspect_ratio = _nearest_ar(int(width), int(height), _IMAGE_AR)
         prompt = _at_names("Luna-GrokImage", prompt)
         key = _resolve_xai_key()
+        model, force_low = _image_model("Luna-GrokImage", model)
+        if force_low:
+            quality = "low"
         body = {
             "model": model, "prompt": prompt, "aspect_ratio": aspect_ratio,
             "n": int(number_of_images), "seed": int(seed),
             "response_format": "b64_json", "resolution": resolution.lower(),
         }
         # `quality`: documented for 2.0; grok-imagine-image also accepted it live
-        # (2026-10-04). Not sent to -quality / -pro.
+        # (2026-10-04).
         if quality != "default":
-            if model in ("grok-imagine-image-quality", "grok-imagine-image-pro"):
-                print(f"[Grok Imagine] quality not sent - {model} has no quality field")
-            else:
-                body["quality"] = quality
+            body["quality"] = quality
         if aspect_ratio == "auto":
             body.pop("aspect_ratio")
         resp = _post("/images/generations", key, body, timeout=float(timeout_seconds))
@@ -453,9 +468,9 @@ class GrokImageEditAPINode:
         refs_not_sent("Luna-GrokImageEdit", refs)
         frames = list(_iter_images(image))
         n_in = len(frames)
-        # Per-model input caps, LIVE-verified 2026-10-04: image / image-2.0 take
-        # 5 ("at most 5"), image-quality (and its alias -pro) take 3.
-        max_in = 3 if model in ("grok-imagine-image-quality", "grok-imagine-image-pro") else 5
+        # Input cap, LIVE-verified 2026-10-04 and in xAI's edit docs: 5 ("at most 5").
+        model, force_low = _image_model("Luna-GrokImageEdit", model)
+        max_in = 5
         if n_in > max_in:
             raise ValueError(f"{model} accepts at most {max_in} input images (got {n_in}).")
         wired = bool(width and height and width > 0 and height > 0)
@@ -474,6 +489,7 @@ class GrokImageEditAPINode:
             "n": int(number_of_images), "seed": int(seed),
             "response_format": "b64_json",
             "aspect_ratio": None if aspect_ratio == "auto" else aspect_ratio,
+            **({"quality": "low"} if force_low else {}),
         }, timeout=float(timeout_seconds))
         images = _images_from_response(resp, key)
         if wired:
@@ -501,7 +517,9 @@ class GrokVideoAPINode:
         return {"required": {
             "model": (_VIDEO_MODELS, {"tooltip": "1.5 $0.08/s at 480p (~$0.25/s at 1080p); "
                                                  "1.5-lite ~$0.02/s 480p, $0.03/s 720p, "
-                                                 "$0.14/s 1080p (measured); classic $0.05/s."}),
+                                                 "$0.14/s 1080p (measured; its 1080p is "
+                                                 "upscaled from 720p); classic $0.05/s, "
+                                                 "480p / 720p."}),
             "prompt": _prompt_in("Text prompt. Optional when an image is connected. @image1 is the `image` "
                                  "input, sent as <IMAGE_0>. " + _AT_WORDS),
             "resolution": (_VIDEO_RES,),

@@ -44,6 +44,18 @@ Second, deeper pass (2026-10-04, ~$1.3, scratch FINDINGS openai_img2):
     too. Higher effort changed the rewritten constraints and sometimes added
     unrequested scenery, for +600-900 mainline tokens and +10 s. Single samples.
     So `prompt_rewriter` below is opt-in and OFF by default.
+
+Model update, 2026-12-04 (OpenAI docs: guides/image-generation, models/gpt-image-2.6-*, deprecations, changelog;
+a live /v1/models on the user's key agrees):
+  - gpt-image-2.6-flare / -sunburst (2026-11-04) are the newest; flare is the default. Same size rules and token
+    rates as 2.5; quality up to xhigh / max (guide; the API reference still names 2.5 only). Images API only: the
+    model pages say the Responses endpoint does not take 2.6, so the rewriter skips it. Luna-Studio measured one
+    2.6-flare low 1K generate at $0.0248, about 4x 2.5's low, so the 2.5 token table is not used for 2.6.
+  - Shut down: gpt-image-1 (2026-10-23); gpt-image-1.5, gpt-image-1-mini, chatgpt-image-latest (2026-12-01).
+    They stay in the list so saved workflows validate and run on their replacement (_RETIRED), with a note.
+    gpt-image-2 shuts down 2027-02-10 (replacement 2.6).
+  - n is 1-10. input_fidelity was a 1.x / chatgpt-image-latest field; no current model takes it.
+  - Not added: 2.6 `complexity` (Luna-Studio's SPEC decided against it, 2026-11-07), gif / svg output, markup edits.
 """
 
 from __future__ import annotations
@@ -70,14 +82,25 @@ from .luna_imaging.sizes import RESOLUTIONS, openai_size
 _BASE = "https://api.openai.com/v1"
 
 MODELS = [
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
     "gpt-image-2.5-flare",
     "gpt-image-2.5-sunburst",
     "gpt-image-2",
+    # Shut down by OpenAI; kept so saved workflows validate. Run on _RETIRED's replacement.
     "gpt-image-1.5",
     "gpt-image-1",
     "gpt-image-1-mini",
     "chatgpt-image-latest",
 ]
+
+# OpenAI deprecations page, read 2026-12-04: shut-down model -> the replacement it names.
+_RETIRED = {
+    "gpt-image-1": ("2026-10-23", "gpt-image-2.5-flare"),
+    "gpt-image-1.5": ("2026-12-01", "gpt-image-2.6-flare"),
+    "gpt-image-1-mini": ("2026-12-01", "gpt-image-2.6-flare"),
+    "chatgpt-image-latest": ("2026-12-01", "gpt-image-2.6-flare"),
+}
 
 ASPECT_RATIOS = ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
                  "9:16", "16:9", "21:9", "1:3", "3:1"]
@@ -87,8 +110,12 @@ FORMATS = ["png", "webp", "jpeg"]
 MODERATION = ["auto", "low"]
 FIDELITY = ["auto", "low", "high"]
 
-# Mainline models offered for the Responses-API prompt rewriter.
-REWRITERS = ["off", "gpt-6-sol", "gpt-5.6-sol", "gpt-6-luna", "gpt-5.6-luna"]
+# Mainline models offered for the Responses-API prompt rewriter: the image tool guide lists all of them (read
+# 2026-12-04); gpt-6.2-astra is OpenAI's newest flagship (2026-11-17). Older ids stay for saved workflows.
+REWRITERS = ["off", "gpt-6-sol", "gpt-5.6-sol", "gpt-6-luna", "gpt-5.6-luna",
+             "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]
+# "max" is on the Sol and Astra models (gpt-6-sol page); appended so saved values keep their meaning.
+REWRITER_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
 REF_SLOTS = 16  # UI cap; the 2.x API took 101 live — a batch per slot goes past it
@@ -99,14 +126,16 @@ def _quality_cost_tip() -> str:
     rate = OPENAI_RATES["gpt-image-2.5"][2]
     parts = [f"{q} {t}{' tok' if i == 0 else ''} ~${t * rate / 1e6:.3f}"
              for i, (q, t) in enumerate(OPENAI_OUT_TOKENS_1024.items())]
-    return "Billed by output tokens. 2.5 at 1024x1024: " + ", ".join(parts)
+    return ("Billed by output tokens. 2.5 at 1024x1024: " + ", ".join(parts)
+            + ". 2.6 bills more (one 2.6-flare low 1K generate: $0.0248)")
 
 
 _QUALITY_COST_TIP = _quality_cost_tip()
 
 
-def _is_25(model: str) -> bool:
-    return model.startswith("gpt-image-2.5")
+def _has_xhigh(model: str) -> bool:
+    """quality xhigh / max: gpt-image-2.5 (live) and 2.6 (OpenAI's guide)."""
+    return model.startswith(("gpt-image-2.5", "gpt-image-2.6"))
 
 
 # ---------------------------------------------------------------------------
@@ -256,21 +285,22 @@ class OpenAIImageNode(io.ComfyNode):
                             "@imageN is the loader's card N instead."),
                 io.Combo.Input(
                     "model", options=MODELS, default=MODELS[0],
-                    tooltip="2.5-flare = fast default; 2.5-sunburst = precision "
-                            "edits / fine detail (same parameters, live-checked). "
-                            "2.x take any size; 1.x and chatgpt-image-latest only "
-                            "1024x1024 / 1536x1024 / 1024x1536."),
+                    tooltip="2.6-flare = fast default; 2.6-sunburst = detailed work "
+                            "(2026-11). 2.5 the same pair, one generation older. All "
+                            "take any size. gpt-image-2 shuts down 2027-02-10. The 1.x "
+                            "models and chatgpt-image-latest are shut down by OpenAI: "
+                            "a saved workflow runs them on 2.6-flare (2.5-flare for "
+                            "gpt-image-1), with a note."),
                 io.Combo.Input(
                     "aspect_ratio", options=ASPECT_RATIOS, default="auto",
-                    tooltip="'auto' with resolution 'auto' lets the model choose. "
-                            "On 1.x models the nearest of the three fixed sizes is used."),
+                    tooltip="'auto' with resolution 'auto' lets the model choose."),
                 io.Combo.Input(
                     "resolution", options=list(RESOLUTIONS), default="1K",
                     tooltip="Pixel budget for the 2.x models: 1K ~1 MP, 2K ~4 MP, "
                             "4K = 3840x2160 (the API ceiling; above 2560x1440 is "
                             "'experimental'). Sizes snap to multiples of 16."),
                 io.Int.Input(
-                    "batch_count", default=1, min=1, max=8,
+                    "batch_count", default=1, min=1, max=10,
                     tooltip="Images per call (the API's `n`). Each is billed."),
                 io.Int.Input(
                     "seed", default=0, min=0, max=0x7FFFFFFF, control_after_generate=True,
@@ -286,8 +316,8 @@ class OpenAIImageNode(io.ComfyNode):
                     tooltip="Optional. Any image connected switches to the edit "
                             "endpoint. Sockets grow as you connect them; a batch in "
                             "one slot is expanded. The first image is the one the "
-                            "mask applies to; the rest are references. Live: 101 "
-                            "images accepted on 2.x, 17 on 1.x."),
+                            "mask applies to; the rest are references. OpenAI documents "
+                            "16; live, 2.x accepted 101."),
                 io.Mask.Input(
                     "mask", optional=True,
                     tooltip="Optional. ComfyUI MASK (white = area to repaint) for the "
@@ -302,11 +332,11 @@ class OpenAIImageNode(io.ComfyNode):
                     "quality", options=QUALITIES, default="auto",
                     tooltip=_QUALITY_COST_TIP +
                             " (~49 s flare / ~87 s sunburst). "
-                            "xhigh / max are 2.5-only and are NOT a reasoning mode - "
+                            "xhigh / max are 2.5 / 2.6 only and are NOT a reasoning mode - "
                             "the Images API has none. Lowered to high elsewhere."),
                 io.Combo.Input(
                     "background", options=BACKGROUNDS, default="auto",
-                    tooltip="transparent works on every model except gpt-image-2, and "
+                    tooltip="transparent works on 2.5 and 2.6, not gpt-image-2, and "
                             "needs png or webp. The alpha comes out on the `alpha` output."),
                 io.Combo.Input("output_format", options=FORMATS, default="png"),
                 io.Int.Input("output_compression", default=100, min=0, max=100,
@@ -315,8 +345,8 @@ class OpenAIImageNode(io.ComfyNode):
                                tooltip="'low' is the least restrictive value the API takes."),
                 io.Combo.Input(
                     "input_fidelity", options=FIDELITY, default="auto",
-                    tooltip="Edit only, and only gpt-image-1 / 1.5 / chatgpt-image-latest "
-                            "(the others 400 on it — it is not sent to them)."),
+                    tooltip="Legacy: only the shut-down 1.x models took it, so it is "
+                            "never sent now. Kept so saved workflows keep their widgets."),
 
                 io.Combo.Input(
                     "prompt_rewriter", options=REWRITERS, default="off",
@@ -325,10 +355,12 @@ class OpenAIImageNode(io.ComfyNode):
                             "image model as a tool. The rewrite lands in info. Tested "
                             "2026-10-04: no gain in text accuracy over a direct call, "
                             "sometimes adds unrequested detail, costs extra mainline "
-                            "tokens + ~10 s. Mask edits always go direct."),
+                            "tokens + ~10 s. Mask edits and the 2.6 models (Images API "
+                            "only) always go direct."),
                 io.Combo.Input(
-                    "rewriter_effort", options=["low", "medium", "high", "xhigh"],
-                    default="low", tooltip="reasoning.effort for the rewriter model."),
+                    "rewriter_effort", options=REWRITER_EFFORTS,
+                    default="low", tooltip="reasoning.effort for the rewriter model. "
+                                           "max: Sol and Astra models."),
 
                 # ===== PLUMBING =====
                 io.Int.Input("width", default=0, min=0, max=32768, optional=True,
@@ -374,6 +406,10 @@ class OpenAIImageNode(io.ComfyNode):
             raise ValueError("Prompt is required.")
 
         notes: list[str] = []
+        if model in _RETIRED:
+            day, model_new = _RETIRED[model]
+            notes.append(f"{model} was shut down by OpenAI on {day} - ran {model_new}")
+            model = model_new
         wired = _collect_refs(reference_images)
         # The refs pictures go first, then the wired references (no cap: the 2.x API took 101). With a mask, the
         # first wired reference stays first, because the mask is drawn for it and the API applies it to image 1.
@@ -385,7 +421,7 @@ class OpenAIImageNode(io.ComfyNode):
         prompt = at_replace("Luna-GPTImage", prompt, naming, "cloud", {"image": len(refs)})
         size = openai_size(model, aspect_ratio, resolution, width, height, notes)
 
-        if quality in ("xhigh", "max") and not _is_25(model):
+        if quality in ("xhigh", "max") and not _has_xhigh(model):
             notes.append(f"{model} has no quality '{quality}' - sent 'high'")
             quality = "high"
         if background == "transparent":
@@ -407,10 +443,7 @@ class OpenAIImageNode(io.ComfyNode):
         if refs:
             path = "/images/edits"
             if input_fidelity != "auto":
-                if model in ("gpt-image-1", "gpt-image-1.5", "chatgpt-image-latest"):
-                    params["input_fidelity"] = input_fidelity
-                else:
-                    notes.append(f"input_fidelity not supported by {model} - not sent")
+                notes.append(f"input_fidelity not supported by {model} - not sent")
             files = [("image[]", f"ref_{i:02d}.png", _png_bytes(f)) for i, f in enumerate(refs)]
             if mask is not None:
                 first = refs[0]
@@ -426,6 +459,9 @@ class OpenAIImageNode(io.ComfyNode):
         use_rewriter = prompt_rewriter != "off"
         if use_rewriter and mask is not None:
             notes.append("prompt_rewriter skipped - mask edits go direct to the Images API")
+            use_rewriter = False
+        if use_rewriter and model.startswith("gpt-image-2.6"):
+            notes.append(f"prompt_rewriter skipped - {model} is Images API only (no Responses tool)")
             use_rewriter = False
         if use_rewriter:
             tool = {"type": "image_generation", "model": model, "quality": quality,

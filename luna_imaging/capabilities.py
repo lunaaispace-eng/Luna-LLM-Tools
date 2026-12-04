@@ -20,6 +20,7 @@ _G = "gemini"
 _X = "xai"
 
 _CAPS: dict[str, ModelCaps] = {c.model: c for c in [
+    ModelCaps(_O, "gpt-image-2.6", 16, True, True, True),   # flare + sunburst; model pages read 2026-11-07
     ModelCaps(_O, "gpt-image-2.5", 16, True, True, True),   # flare + sunburst
     ModelCaps(_O, "gpt-image-2", 16, True, False, True),    # no transparent background
     ModelCaps(_O, "gpt-image-1", 16, True, True, False),    # 1.x, 1-mini, 1.5: fixed sizes

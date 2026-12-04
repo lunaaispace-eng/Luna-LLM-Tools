@@ -62,7 +62,12 @@ from .api_refs import at_replace, place_refs, refs_tip
 # ---------------------------------------------------------------------------
 
 ASPECT_RATIOS = ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4",
-                 "9:16", "16:9", "21:9"]
+                 "9:16", "16:9", "21:9",
+                 # Appended 2026-12-04: Nano Banana 2.1 and 3.1 Flash Image only (image-generation page). Other
+                 # models get the nearest of the ten above, with a note.
+                 "1:4", "4:1", "1:8", "8:1"]
+_BASE_RATIOS = ASPECT_RATIOS[1:11]
+_EXTENDED_RATIOS = ASPECT_RATIOS[1:]
 
 # Uppercase K is mandatory — the API rejects "1k".
 IMAGE_SIZES = ["auto", "0.5K", "1K", "2K", "4K"]
@@ -96,30 +101,42 @@ THINKING_LEVELS = ["auto", "minimal", "high", "medium"]
 
 RESPONSE_MODES = ["image + text", "image only", "text only"]
 
-# Used only when ListModels can't be reached.
+# Used only when ListModels can't be reached. Only models Google still serves (deprecations page, read 2026-12-04).
 FALLBACK_IMAGE_MODELS = [
     "gemini-3-pro-image",
-    "gemini-3-pro-image-preview",
-    "nano-banana-pro-preview",
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-image",
-    "gemini-3.1-flash-image-preview",
     "gemini-3.1-flash-lite-image",
     "gemini-2.5-flash-image",
 ]
 
-# Preference order for model="auto" — best first. Nano Banana 2.1 replaces
-# 3.1 Flash Image (deprecated, deprecations page 2026-10-12).
+# Preference order for model="auto" — best first. Nano Banana 2.1 is the current
+# generation; 3.1 Flash Image is the previous one (image-generation page).
 AUTO_PREFERENCE = [
     "gemini-3-pro-image",
-    "nano-banana-pro-preview",
-    "gemini-3-pro-image-preview",
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-image",
-    "gemini-3.1-flash-image-preview",
     "gemini-3.1-flash-lite-image",
     "gemini-2.5-flash-image",
 ]
+
+# Shut down by Google (deprecations page, read 2026-12-04): model -> (date, replacement). A saved workflow or a stale
+# model cache that still names one runs on the replacement, with a note, and sits last in the dropdown.
+# gemini-2.5-flash-image is listed with its earliest announced date.
+_RETIRED = {
+    "gemini-3-pro-image-preview": ("2026-06-25", "gemini-3-pro-image"),
+    "nano-banana-pro-preview": ("2026-06-25", "gemini-3-pro-image"),
+    "gemini-3.1-flash-image-preview": ("2026-06-25", "gemini-nano-banana-2.1"),
+    "gemini-2.5-flash-image": ("2027-03-15", "gemini-3.1-flash-lite-image"),
+}
+
+
+def _retired(model: str, today: str | None = None) -> str | None:
+    """The replacement of a model past its shutdown date, else None."""
+    entry = _RETIRED.get(model)
+    if not entry:
+        return None
+    return entry[1] if (today or time.strftime("%Y-%m-%d")) >= entry[0] else None
 
 # Per-model capabilities. Matched by longest-prefix so unreleased variants
 # inherit their family's limits instead of failing.
@@ -131,39 +148,44 @@ CAPS = {
     "gemini-3-pro-image": {
         "label": "Nano Banana Pro",
         "sizes": ["1K", "2K", "4K"], "max_refs": 14, "thinking": "always",
+        "ratios": _BASE_RATIOS,
     },
     "nano-banana-pro": {
         "label": "Nano Banana Pro",
         "sizes": ["1K", "2K", "4K"], "max_refs": 14, "thinking": "always",
+        "ratios": _BASE_RATIOS,
     },
+    # Thinking minimal / high, default minimal (image-generation page, read 2026-12-04). The page does not list its
+    # aspect ratios, so it keeps the ten every model takes.
     "gemini-3.1-flash-lite-image": {
         "label": "Nano Banana 2 Lite",
-        "sizes": ["1K"], "max_refs": 14, "thinking": None,
+        "sizes": ["1K"], "max_refs": 14, "thinking": "level",
+        "levels": ["minimal", "high"], "ratios": _BASE_RATIOS,
     },
     "gemini-3.1-flash-image": {
-        "label": "Nano Banana 2",
+        "label": "Nano Banana 2 (previous generation)",
         # 14 is the documented per-request ceiling, same as the rest of the
         # family. The old 17 was the sum of the per-CATEGORY quality limits
         # (10 objects + 4 character + 3 style) -- those are budgets WITHIN
         # the 14, not additive. Affects the warning text only.
         "sizes": ["0.5K", "1K", "2K", "4K"], "max_refs": 14, "thinking": "level",
-        "levels": ["minimal", "high"],
+        "levels": ["minimal", "high"], "ratios": _EXTENDED_RATIOS,
     },
     # Documented 2026-10-12: no 0.5K; thinking minimal / medium / high, default
     # medium, cannot be disabled.
     "gemini-nano-banana-2": {
         "label": "Nano Banana 2.1",
         "sizes": ["1K", "2K", "4K"], "max_refs": 14, "thinking": "level",
-        "levels": ["minimal", "medium", "high"],
+        "levels": ["minimal", "medium", "high"], "ratios": _EXTENDED_RATIOS,
     },
     "gemini-2.5-flash-image": {
-        "label": "Nano Banana (legacy)",
-        "sizes": ["1K"], "max_refs": 3, "thinking": None,
+        "label": "Nano Banana (legacy, shuts down 2027-03-15)",
+        "sizes": ["1K"], "max_refs": 3, "thinking": None, "ratios": _BASE_RATIOS,
     },
 }
 
 DEFAULT_CAPS = {"label": "unknown", "sizes": ["1K", "2K", "4K"],
-                "max_refs": 14, "thinking": "level"}
+                "max_refs": 14, "thinking": "level", "ratios": _EXTENDED_RATIOS}
 
 # Autogrow reference sockets. 14 = the highest documented per-request ceiling
 # in the family, so the UI never offers a slot no model could use.
@@ -354,8 +376,9 @@ class GeminiImageNode(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
         models = _available_models()
-        # "auto" first so a fresh node picks the best model without thinking.
-        model_options = ["auto"] + models
+        # "auto" first so a fresh node picks the best model without thinking. Shut-down models ListModels still
+        # returns go last: they stay so saved workflows validate, and run on their replacement.
+        model_options = ["auto"] + sorted(models, key=lambda m: bool(_retired(m)))
 
         return io.Schema(
             node_id="Luna-GeminiImage",
@@ -382,11 +405,15 @@ class GeminiImageNode(io.ComfyNode):
                     "model", options=model_options, default="auto",
                     tooltip="Live list from ListModels on your key, cached 24h. "
                             "'auto' picks the best installed: 3 Pro Image > Nano Banana "
-                            "2.1 > 3.1 Flash Image > 3.1 Flash Lite > 2.5 Flash Image."),
+                            "2.1 > 3.1 Flash Image > 3.1 Flash Lite > 2.5 Flash Image "
+                            "(shuts down 2027-03-15). A shut-down model a saved workflow "
+                            "names runs on its replacement, with a note."),
                 io.Combo.Input(
                     "aspect_ratio", options=ASPECT_RATIOS, default="auto",
                     tooltip="'auto' lets the model decide (and inherit the aspect of a "
-                            "reference image when editing)."),
+                            "reference image when editing). 1:4, 4:1, 1:8 and 8:1 are Nano "
+                            "Banana 2.1 and 3.1 Flash Image only; other models get the "
+                            "nearest ratio, with a note."),
                 io.Combo.Input(
                     "resolution", options=IMAGE_SIZES, default="auto",
                     tooltip="1K~1MP, 2K~4MP, 4K~16MP. 0.5K is 3.1 Flash Image only "
@@ -419,9 +446,10 @@ class GeminiImageNode(io.ComfyNode):
                             "14 — the hard ceiling per request (2.5 Flash Image: "
                             "3). Order is top to bottom; a batch in one slot is "
                             "expanded in place. Quality budgets sit INSIDE that "
-                            "14: 3 Pro Image = 6 objects + 5 characters, no style "
-                            "refs; 3.1 Flash Image = 10 objects + 4 characters + 3 "
-                            "style; 3.1 Flash Lite = objects only, no character/style."),
+                            "14: 3 Pro Image = 6 objects + 5 characters + 3 style; "
+                            "Nano Banana 2.1 = 10 objects + 4 characters; 3.1 Flash "
+                            "Image = 10 objects + 4 characters + 3 style; 3.1 Flash "
+                            "Lite is not tuned for several references."),
 
                 # ===== GENERATION SETTINGS =====
                 io.String.Input(
@@ -433,10 +461,10 @@ class GeminiImageNode(io.ComfyNode):
                 io.Combo.Input(
                     "thinking_level", options=THINKING_LEVELS, default="auto",
                     tooltip="Nano Banana 2.1: 'minimal', 'medium' (its default) or 'high'. "
-                            "3.1 Flash Image: 'minimal' (fast) or 'high' (better "
-                            "composition). Nano Banana Pro always thinks and ignores "
-                            "this; the 1K-only models have no thinking and it is not "
-                            "sent to them."),
+                            "3.1 Flash Image and 3.1 Flash Lite: 'minimal' (default, "
+                            "fast) or 'high' (better composition). Nano Banana Pro "
+                            "always thinks and ignores this; 2.5 Flash Image has no "
+                            "thinking and it is not sent to it."),
                 io.Combo.Input(
                     "safety", options=SAFETY_MODES, default="block_none",
                     tooltip="block_none sends BLOCK_NONE on all four configurable "
@@ -497,6 +525,13 @@ class GeminiImageNode(io.ComfyNode):
         # image_config — only send fields the user actually set.
         img_kwargs = {}
         if aspect_ratio != "auto":
+            ratios = caps.get("ratios") or _BASE_RATIOS
+            if aspect_ratio not in ratios:
+                from .luna_imaging.sizes import nearest_aspect
+                a, b = (float(v) for v in aspect_ratio.split(":"))
+                near = nearest_aspect(int(a * 1000), int(b * 1000), ratios)
+                notes.append(f"{model} does not take {aspect_ratio} - sent {near}")
+                aspect_ratio = near
             img_kwargs["aspect_ratio"] = aspect_ratio
         if resolution != "auto":
             size = resolution
@@ -636,6 +671,10 @@ class GeminiImageNode(io.ComfyNode):
         if model == "auto":
             model = _pick_auto(models)
             notes.append(f"auto -> {model}")
+        elif _retired(model):
+            new = _retired(model)
+            notes.append(f"{model} was shut down by Google on {_RETIRED[model][0]} - ran {new}")
+            model = new
         elif models and model not in models:
             notes.append(f"WARNING: {model} is not in the live model list for this key")
 
