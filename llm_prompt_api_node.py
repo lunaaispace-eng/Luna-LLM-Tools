@@ -2332,13 +2332,11 @@ def _cli_exe(name: str, extra: list[str]) -> str:
 
 
 def _cli_workdir():
-    """A throwaway working folder outside every project, removed afterwards."""
+    """A throwaway working folder outside every project and git repo, removed afterwards. In the system temp, not
+    ComfyUI's: that sits in ComfyUI's git repo, whose 26 KB AGENTS.md Codex and agy read with every call
+    (agy: 5,300 tokens a call; MEASURED 2026-12-04)."""
     import tempfile
-    try:
-        import folder_paths
-        root = Path(folder_paths.get_temp_directory()) / "llm_prompt_cli"
-    except Exception:
-        root = Path(tempfile.gettempdir()) / "llm_prompt_cli"
+    root = Path(tempfile.gettempdir()) / "llm_prompt_cli"
     root.mkdir(parents=True, exist_ok=True)
     return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
 
@@ -2425,16 +2423,42 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
     return result.get("result") or ""
 
 
+# What `codex exec` must not load for a prompt (2026-12-04, codex-cli 0.169.0): the user's config.toml (its MCP
+# servers, skills, memories and model defaults), the rules files, project AGENTS.md, the skill list, web search and
+# the agent features below. The flags are per run; the user's config is never changed. Luna-Bridge runs Codex the
+# same way (its codex_adapter.py).
+_CODEX_BARE = ["--ignore-user-config", "--ignore-rules", "-c", "project_doc_max_bytes=0",
+               "-c", "skills.max_context_tokens=1", "-c", 'web_search="disabled"']
+for _feature in ("memories", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external",
+                 "computer_use", "in_app_browser", "multi_agent", "goals", "hooks", "skill_search",
+                 "image_generation", "shell_tool", "sleep_tool"):
+    _CODEX_BARE += ["--disable", _feature]
+del _feature
+# Keys that would put Codex on a paid key instead of the ChatGPT login.
+_CODEX_DROP_ENV = ("OPENAI_API_KEY", "CODEX_API_KEY")
+
+
 def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
-    """Codex CLI headless on the ChatGPT login. Live-tested 2026-10-04."""
+    """Codex CLI headless on the ChatGPT login. Live-tested 2026-10-04; bare since 2026-12-04.
+
+    Left alone `codex exec` is a coding agent: its own long instructions, the user's config.toml (MCP servers,
+    skills, memories), ComfyUI's AGENTS.md (the old work folder sat in ComfyUI's repo) and every tool: 31,700 input
+    tokens for the Krea 2 preset. Here the preset replaces Codex's instructions (model_instructions_file), the
+    request alone goes on stdin, and _CODEX_BARE drops the rest: 9,500-10,400 tokens (MEASURED 2026-12-04,
+    gpt-6-luna at low). Images still go with -i."""
     import base64 as _b64
     exe = _cli_exe("codex", [str(Path(os.environ.get("APPDATA", "")) / "npm" / "codex.cmd")])
     system, text, images = _cli_split_messages(messages)
-    prompt = (f"{system}\n\n---\n\n{text}" if system else text) or "Describe a scene vividly."
+    prompt = text or "Describe a scene vividly."
+    env = {k: v for k, v in os.environ.items() if k not in _CODEX_DROP_ENV}
     with _cli_workdir() as wd:
         out = Path(wd) / "last.txt"
+        rules = Path(wd) / "instructions.md"
+        rules.write_text((system or "Answer the request.").rstrip() + "\n\nReply with only the final answer text.\n",
+                         encoding="utf-8")
         cmd = [exe, "exec", "-m", model, "-s", "read-only", "--skip-git-repo-check",
-               "--ephemeral", "--color", "never", "-C", wd, "-o", str(out)]
+               "--ephemeral", "--color", "never", "--json", "-C", wd, "-o", str(out),
+               *_CODEX_BARE, "-c", f"model_instructions_file={json.dumps(str(rules))}"]
         effort = _cli_effort(reasoning_effort)
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
@@ -2444,15 +2468,26 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
             cmd += ["-i", str(ip)]
         cmd.append("-")  # prompt from stdin
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=timeout)
+        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=timeout, env=env)
         answer = out.read_text(encoding="utf-8").strip() if out.is_file() else ""
     if not answer:
         raise RuntimeError(f"Codex CLI returned nothing (exit {p.returncode}): "
                            f"{(p.stderr or p.stdout)[-600:]}")
     elapsed = time.perf_counter() - t0
+    usage = {}
+    for raw in (p.stdout or "").splitlines():
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
+            usage = event["usage"]
+    thought = usage.get("reasoning_output_tokens")
     print(f"[Luna-LLMPromptAPI] Codex (ChatGPT) | {model} | {len(images)} image(s) | "
-          f"time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), served=model)
+          f"prompt={usage.get('input_tokens')}, completion={usage.get('output_tokens')}, "
+          f"reasoning={thought}, time={elapsed:.2f}s")
+    _note_run(seconds=round(elapsed, 2), served=model, tokens_in=usage.get("input_tokens"),
+              tokens_out=usage.get("output_tokens"), reasoning_tokens=thought or None)
     return answer
 
 
@@ -2570,15 +2605,6 @@ def _agy_slug(model: str, reasoning_effort: str) -> str:
 _AGY_DROP_ENV = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 
 
-def _agy_workdir():
-    """A throwaway folder in the system temp, removed afterwards. Not ComfyUI's temp: that sits in ComfyUI's git
-    repo, and agy reads the repo's AGENTS.md (26 KB, 5,300 tokens a call; MEASURED 2026-12-04)."""
-    import tempfile
-    root = Path(tempfile.gettempdir()) / "llm_prompt_agy"
-    root.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
-
-
 def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str,
                   audio: list[tuple] | None = None) -> str:
     """Antigravity CLI (`agy`) headless on the Gemini login, as a bare writer (2026-12-04, agy 1.5.24).
@@ -2587,7 +2613,7 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     (~/.gemini), waits for the MCP servers to start, and reads the request from a file with a tool: 22,900 input
     tokens for a 4,000-token preset, 17 s. Here it gets a fresh home of its own (the login comes from the Windows
     keyring, not the home), the preset as a workspace agent file in a folder outside every git repo
-    (_agy_workdir) and the request as one stream-json message on stdin: 5,600 tokens, 8 s (MEASURED 2026-12-04,
+    (_cli_workdir) and the request as one stream-json message on stdin: 5,600 tokens, 8 s (MEASURED 2026-12-04,
     gemini-3.8-flash-low, the Krea 2 preset). The agent's `tools: []` sends no tool. stream-json refuses image
     blocks, so images and audio sit in the work folder and the agent gets view_file alone (+140 tokens), which
     looks at a picture and listens to a WAV with no permission flag (TESTED 2026-12-04: a picture's shape and
@@ -2599,7 +2625,7 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
     slug = _agy_slug(model, reasoning_effort)
-    with _agy_workdir() as wd, _agy_workdir() as home:
+    with _cli_workdir() as wd, _cli_workdir() as home:
         # The files sit apart from the text, so a labelled image is named with its label.
         names = []
         for i, (label, b) in enumerate(pictures):

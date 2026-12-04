@@ -288,8 +288,11 @@ Like the local node, the API node shows a compact face; every other setting live
   SuperGrok runs the Grok CLI with the preset as its whole instructions: no tools, no skills, no CLAUDE.md.
   **Antigravity** runs `agy` as a bare writer: a home of its own, so none of your agy plugins, skills, MCP servers or
   hooks load (the login comes from the Windows keyring); the preset as its agent; no tools, or only `view_file` when
-  images or audio are attached; a work folder outside every git repo. Measured on gemini-3.8-flash-low with the
-  Krea 2 preset: 5,700 input tokens and 7 s, against 22,900 and 17 s as a full agent.
+  images or audio are attached. Measured on gemini-3.8-flash-low with the Krea 2 preset: 5,700 input tokens and 7 s,
+  against 22,900 and 17 s as a full agent. **Codex** runs with the preset as its instructions and without your Codex
+  config: 9,500 input tokens and 8 s on gpt-6-luna at low, against 31,700 and 12 s. Every CLI works in a throwaway
+  folder in the system temp, outside every git repo (ComfyUI's own temp folder is inside ComfyUI's repo, whose
+  AGENTS.md the CLIs would read).
 - **Last run**: time, tokens, the model that actually answered, and **view thinking** when the provider returns
   its reasoning (Gemini, LM Studio).
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
@@ -307,7 +310,7 @@ Workflows saved with older versions of the node load with their values in the ri
 | `Anthropic` | The Anthropic Messages API (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. Effort comes from `reasoning_effort` / `quality`; the sampling sliders are not sent (current Claude models reject them). | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. | The CLI's own login. |
-| `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox. | The CLI's own login. |
+| `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox, as a bare writer: the preset replaces Codex's own instructions, and your Codex config, skills, memories and web search stay out; the OpenAI API key is hidden from it. | The CLI's own login. |
 | `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
 | `Gemini (Antigravity)` | Your Gemini **subscription** through the Antigravity CLI (`agy`), as a bare writer with no tools (only `view_file` for images and audio); the Gemini API key is hidden from it. | The CLI's own login. |
 | `Custom` | User-supplied OpenAI-compatible `server_url`. Use this for OpenRouter, llama.cpp server, vLLM, Ollama-compatible gateways, etc. | Optional, depending on server. |
