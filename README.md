@@ -31,7 +31,8 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
   Luna-H3-AssetLoader or Luna-H3-RefsOut; turns your @image1, @video1, @audio1 into the target model's tags. `fps`
   (optional, last): the frame rate of the `video` frames, unwired 24.
 - **Luna-LLMPromptAPI**: Writes prompts with cloud, LM Studio or subscription models; reads the same `refs` and turns @ names
-  into tags too.
+  into tags too. Subscriptions (Claude Max, ChatGPT, SuperGrok, Gemini) need the vendor's CLI installed and signed in
+  once, no key: [Using a subscription](docs/README-LLM_Prompt.md#providers).
 - Both writers send `refs` pictures each at its own size after `Image N (role, WxH)`, and each clip as 4 stills (first and
   last included) after `Video K, frame F of N (WxH)`. The clip sounds, standalone sounds, song and vocal stem go only where the
   model takes audio (Gemini, Gemini (Vertex) and Gemini (Antigravity) without Gemma; Gemma 4 with its projector on

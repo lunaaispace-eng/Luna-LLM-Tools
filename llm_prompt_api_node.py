@@ -1160,8 +1160,7 @@ def _provider_status(provider: str, server_url: str = "") -> dict:
     elif proto.endswith("_cli"):
         exe = {"claude_cli": "claude", "codex_cli": "codex", "grok_cli": "grok", "agy_cli": "agy"}[proto]
         try:
-            _cli_exe(exe, [str(Path.home() / ".local" / "bin" / "claude.exe"),
-                           r"D:\CLI-Data\.grok\bin\grok.exe", r"D:\CLI-Data\agy\agy.exe"])
+            _cli_exe(exe)
             st = {"ok": True, "text": f"{exe} CLI found"}
         except Exception:
             st = {"ok": False, "text": f"{exe} CLI not found"}
@@ -2320,15 +2319,38 @@ def _cli_split_messages(messages: list[dict]) -> tuple[str, str, list[str]]:
     return system, text, [b for _, b in images]
 
 
-def _cli_exe(name: str, extra: list[str]) -> str:
+# Each subscription CLI: how to get it, and where its own installer puts it (for a ComfyUI started before PATH had it).
+# The same steps are in docs/README-LLM_Prompt.md, "Using a subscription".
+_CLI_SETUP = {
+    "claude": "install it in PowerShell with `irm https://claude.ai/install.ps1 | iex`, then run `claude` once and sign in",
+    "codex": "install it with `npm install -g @openai/codex` (needs Node.js), then run `codex login`",
+    "grok": "install it in PowerShell with `irm https://x.ai/cli/install.ps1 | iex`, then run `grok login`",
+    "agy": "install it in PowerShell with `irm https://antigravity.google/cli/install.ps1 | iex`, then run `agy` once "
+           "and sign in with Google",
+}
+
+
+def _cli_install_places(name: str) -> list[Path]:
+    appdata, local = os.environ.get("APPDATA"), os.environ.get("LOCALAPPDATA")
+    places = {
+        "claude": [Path.home() / ".local" / "bin" / "claude.exe"],
+        "codex": [Path(appdata) / "npm" / "codex.cmd"] if appdata else [],
+        "grok": [Path.home() / ".grok" / "bin" / "grok.exe"],
+        "agy": [Path(local) / "agy" / "bin" / "agy.exe"] if local else [],
+    }
+    return places.get(name, [])
+
+
+def _cli_exe(name: str) -> str:
     import shutil
     found = shutil.which(name)
     if found:
         return found
-    for cand in extra:
-        if cand and Path(cand).is_file():
-            return cand
-    raise RuntimeError(f"The `{name}` CLI was not found on PATH (looked also in {extra}).")
+    for cand in _cli_install_places(name):
+        if cand.is_file():
+            return str(cand)
+    raise RuntimeError(f"The `{name}` CLI was not found. To use this subscription, {_CLI_SETUP.get(name, 'install it')}; "
+                       "then restart ComfyUI. Steps: docs/README-LLM_Prompt.md, 'Using a subscription'.")
 
 
 def _cli_workdir():
@@ -2372,7 +2394,7 @@ def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float
 
 def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
     """Claude Code headless on the Max login. Live-tested 2026-10-04."""
-    exe = _cli_exe("claude", [str(Path.home() / ".local" / "bin" / "claude.exe")])
+    exe = _cli_exe("claude")
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
 
@@ -2447,7 +2469,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
     request alone goes on stdin, and _CODEX_BARE drops the rest: 9,500-10,400 tokens (MEASURED 2026-12-04,
     gpt-6-luna at low). Images still go with -i."""
     import base64 as _b64
-    exe = _cli_exe("codex", [str(Path(os.environ.get("APPDATA", "")) / "npm" / "codex.cmd")])
+    exe = _cli_exe("codex")
     system, text, images = _cli_split_messages(messages)
     prompt = text or "Describe a scene vividly."
     env = {k: v for k, v in os.environ.items() if k not in _CODEX_DROP_ENV}
@@ -2512,7 +2534,7 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     import base64 as _b64
     from PIL import Image as _Image
     import io as _stdio  # module-level `io` is comfy_api.latest.io
-    exe = _cli_exe("grok", [r"D:\CLI-Data\.grok\bin\grok.exe"])
+    exe = _cli_exe("grok")
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
     images = [b for _, b in pictures]
@@ -2621,7 +2643,7 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     audio: (WAV bytes, extension) or (WAV bytes, extension, label) entries; a labelled one is
     named with its label in the attached-files line, as a labelled image is."""
     import base64 as _b64
-    exe = _cli_exe("agy", [r"D:\CLI-Data\agy\agy.exe"])
+    exe = _cli_exe("agy")
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
     slug = _agy_slug(model, reasoning_effort)

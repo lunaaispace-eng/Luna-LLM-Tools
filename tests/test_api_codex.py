@@ -100,6 +100,30 @@ class CliWorkdirTest(unittest.TestCase):
         self.assertFalse(os.path.exists(wd))
 
 
+class CliSetupTest(unittest.TestCase):
+    """A user without the CLI gets the install and sign-in steps; the lookup uses the installers' own folders."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _comfy.load("llm_prompt_api_node")
+
+    def test_a_missing_cli_says_how_to_install_and_sign_in(self):
+        with mock.patch("shutil.which", lambda name: None), \
+                mock.patch.object(self.mod, "_cli_install_places", lambda name: []):
+            with self.assertRaises(RuntimeError) as caught:
+                self.mod._cli_exe("grok")
+        message = str(caught.exception)
+        for part in ("https://x.ai/cli/install.ps1", "grok login", "restart ComfyUI"):
+            self.assertIn(part, message)
+
+    def test_every_cli_route_has_steps_and_looks_only_in_the_user_s_own_folders(self):
+        home = os.path.normcase(str(pathlib.Path.home()))
+        for name in ("claude", "codex", "grok", "agy"):
+            self.assertIn(name, self.mod._CLI_SETUP)
+            for place in self.mod._cli_install_places(name):
+                self.assertTrue(os.path.normcase(str(place)).startswith(home), place)
+
+
 class RuntimeFilesTest(unittest.TestCase):
     def test_tests_never_write_the_checkout_s_model_check_file(self):
         mod = _comfy.load("llm_prompt_api_node")

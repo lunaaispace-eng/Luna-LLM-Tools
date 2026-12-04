@@ -320,6 +320,25 @@ Workflows saved with older versions of the node load with their values in the ri
   take their reasoning level from the quality card.
 - Images are supported on all of them; Grok downscales them to fit Windows' command-line limit.
 
+**Using a subscription (Claude Max, ChatGPT, SuperGrok, Gemini).** Nothing goes into the node: no key, no login field.
+The node runs the vendor's CLI, and the CLI uses the account you signed in with. Once per computer:
+
+| Provider | 1. Install the CLI (PowerShell) | 2. Sign in once (in a terminal) |
+| --- | --- | --- |
+| `Grok (SuperGrok)` | `irm https://x.ai/cli/install.ps1 \| iex` | `grok login`: a browser opens, sign in with the account that has SuperGrok (`grok login --device-auth` on a computer without a browser) |
+| `Gemini (Antigravity)` | `irm https://antigravity.google/cli/install.ps1 \| iex` | `agy`, choose Google sign-in, then `/exit` |
+| `Codex (ChatGPT)` | `npm install -g @openai/codex` (needs Node.js) | `codex login`, sign in with ChatGPT |
+| `Claude (Max)` | `irm https://claude.ai/install.ps1 \| iex` | `claude`, sign in with your Claude account, then `/exit` |
+
+3. Restart ComfyUI, so it sees the new CLI.
+4. In the node, choose the provider and a model. The dot beside the provider says `grok CLI found` (or `codex`,
+   `agy`, `claude`); `not found` means ComfyUI cannot see the CLI: check that the command runs in a new terminal, then
+   restart ComfyUI.
+
+- Do not set the provider's API key for this: the node hides `XAI_API_KEY`, `OPENAI_API_KEY` and the Gemini keys from the
+  CLI, so the call always goes to the subscription, never to API credit.
+- Which plans the vendor lets use its CLI is the vendor's call (xAI lists SuperGrok and X Premium+ for the Grok CLI).
+
 **LM Studio.**
 - The model list, vision and reasoning options and load state come from LM Studio.
 - When LM Studio is the chosen provider and its server on this computer is stopped, the node starts it with LM Studio's
