@@ -17,7 +17,7 @@ The pack includes a cascading style picker, live search, a read-only preview pan
 
 ## Features
 
-- 341 local style entries across two JSON packs.
+- 79 local style entries across two JSON packs.
 - Cascading `Category -> Subcategory -> Style` controls.
 - Live search across the full style library.
 - Read-only preview of the selected style text.
@@ -51,10 +51,10 @@ The node loads every JSON file in `styles/`.
 
 | Pack | Entries | Notes |
 | --- | ---: | --- |
-| `styles_library.json` | 296 | Main general-purpose style library. |
-| `realism_style_pack_45.json` | 45 | Realism-focused style pack. |
+| `styles_library.json` | 56 | Main general-purpose style library. |
+| `realism_style_pack_45.json` | 23 | Realism-focused style pack. |
 
-Total local entries: 341.
+Total local entries: 79.
 
 ## Style Schema
 
@@ -91,11 +91,9 @@ The general library is organized mostly by medium and production style:
 - 3D & Render
 - Drawing & Sketch
 - Vector & Flat
-- Graphic Design
 - Crafts & Materials
 - Art Movements
 - Sci-Fi & Futurism
-- Fashion
 
 ## Installation
 
