@@ -25,7 +25,12 @@ const PROVIDERS = {
         // key is set.
         // Kept in step with the Python fallback_models list.
         fallback: [
-            // Gemini 3 series (current) — all verified callable 2026-08-31;
+            // Gemini 4 (2026-12-04); gemini-4-argon is deprecated (answered by
+            // gemini-4-carbon from 2026-12-15), so it is not listed.
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            // Gemini 3 series — all verified callable 2026-08-31;
             // 3.8-flash added 2026-10-04. 3.7-flash, 3.5-flash and
             // 3.1-flash-lite-preview removed 2026-10-12 (served by newer models).
             "gemini-3.8-flash",
@@ -50,6 +55,10 @@ const PROVIDERS = {
         needsAuth: true,
         envVar: "VERTEX_API_KEY",
         fallback: [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            "gemini-4-argon",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -140,7 +149,8 @@ const PROVIDERS = {
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-pro"],
+        fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash",
+            "gemini-3.1-pro"],
     },
     "Custom": {
         defaultUrl: "",

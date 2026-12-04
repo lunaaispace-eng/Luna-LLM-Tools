@@ -82,7 +82,12 @@ PROVIDERS = {
         # against https://ai.google.dev/gemini-api/docs/models. Once an API key
         # is set, the live query returns the user's full account-accessible list.
         "fallback_models": [
-            # Gemini 3 series (current). 3.8-flash added 2026-10-04 from a
+            # Gemini 4 (Google's deprecations page, 2026-12-04). gemini-4-argon is
+            # left out: deprecated, from 2026-12-15 it is answered by gemini-4-carbon.
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            # Gemini 3 series. 3.8-flash added 2026-10-04 from a
             # live ListModels pass. Removed 2026-10-12 (served by newer models
             # when asked): 3.7-flash -> 3.8-flash, 3.5-flash -> 3.6-flash,
             # 3.1-flash-lite-preview -> 3.1-flash-lite.
@@ -111,7 +116,10 @@ PROVIDERS = {
         # genai.Client(vertexai=True, api_key=...) answered 2026-11-07; the SDK
         # refuses project + key together. No Files API (native video) and no
         # cached content here. The key cannot list models: a fixed list of the
-        # text models that answered on Vertex (empty-body probe, 2026-11-07).
+        # text models that answered on Vertex (empty-body probe, 2026-11-07;
+        # again 2026-12-04, when the Gemini 4 four were added: all twelve answer,
+        # while 2.5, 2.0, 3-pro-preview, the -latest aliases and the allowlisted
+        # -cyber-permissive models 404). Retirement dates: _GOOGLE_RETIREMENTS.
         "base_url": "https://aiplatform.googleapis.com/v1/publishers/google",
         "env_var": ["VERTEX_API_KEY"],
         "needs_auth": True,
@@ -119,6 +127,10 @@ PROVIDERS = {
         "native_protocol": "gemini",
         "vertex": True,
         "fallback_models": [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            "gemini-4-argon",  # GA on Vertex until 2027-10-13 or later
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -276,17 +288,23 @@ PROVIDERS = {
     },
     "Gemini (Antigravity)": {
         # `agy` (Antigravity CLI) on the Gemini login (2026-10-12).
-        # The npm `gemini` CLI has no login on this machine. agy has
-        # no stdin prompt, so the request goes in prompt.md in a throwaway
-        # folder with the images and audio, and agy runs in read-only plan
-        # mode. Its models carry the reasoning level in the name
-        # (gemini-3.8-flash-low); the node appends it. Takes audio (TESTED).
+        # The npm `gemini` CLI has no login on this machine. agy runs as a
+        # bare writer (2026-12-04, see _send_agy_cli): a home of its own, the
+        # preset as an agent file, the request on stdin, the images and audio
+        # in a throwaway folder. Its models carry the reasoning level in the
+        # name (gemini-3.8-flash-low); the node appends it. Takes audio (TESTED).
         "base_url": "",
         "env_var": None,
         "needs_auth": False,
         "live_models": False,
         "native_protocol": "agy_cli",
+        # Gemini 4 added 2026-12-04 from `agy models` (Neon has -xhigh, the others
+        # -low / -medium / -high). Argon and 3.7-flash are left out: Google
+        # deprecated them on the Gemini API (answered by Carbon / 3.8-flash).
         "fallback_models": [
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
             "gemini-3.1-pro",
@@ -336,6 +354,45 @@ _QUALITY_EFFORTS = {
 _GEMINI_NO_MINIMAL = {"gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-latest",
                       "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
                       "gemini-pro-latest"}
+# Gemini 4 (Google's thinking page, 2026-12-04): no "minimal" on any of them; Neon and Hydrogen also take
+# "xhigh", Carbon and Argon stop at "high". On Antigravity only Neon has an -xhigh model (`agy models`).
+_GEMINI_XHIGH = ("gemini-4-neon", "gemini-4-hydrogen")
+
+
+def _gemini_no_minimal(name: str) -> bool:
+    return name in _GEMINI_NO_MINIMAL or name.startswith("gemini-4")
+
+
+def _gemini_has_xhigh(name: str) -> bool:
+    return name.startswith(_GEMINI_XHIGH)
+
+
+# Google's announced retirements, read 2026-12-04 from the Gemini API deprecations page and the Agent Platform
+# (Vertex) model-versions page: model -> (first day it is gone, Google's replacement). From that day the model
+# leaves the dropdown, and a saved workflow that still names it is sent to the replacement (with a log line),
+# as Google itself reroutes on the Gemini API. Vertex 404s retired models instead of rerouting them.
+_GOOGLE_RETIREMENTS = {
+    "Gemini": {
+        "gemini-4-argon": ("2026-12-15", "gemini-4-carbon"),
+        "gemini-3.1-flash-lite": ("2027-05-07", "gemini-3.5-flash-lite"),  # earliest announced date
+    },
+    "Gemini (Vertex)": {
+        "gemini-3.7-flash": ("2027-01-28", "gemini-4-hydrogen"),
+        "gemini-3.6-flash": ("2027-01-28", "gemini-4-hydrogen"),
+    },
+}
+
+
+def _google_retired(provider: str, model: str, today: str | None = None) -> str | None:
+    """The replacement for a model Google has retired on this route by `today` (YYYY-MM-DD), else None."""
+    entry = (_GOOGLE_RETIREMENTS.get(provider) or {}).get((model or "").lower())
+    if not entry:
+        return None
+    return entry[1] if (today or _today()) >= entry[0] else None
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
 
 
 def _quality_settings(provider: str, model_name: str, quality: str) -> dict | None:
@@ -356,10 +413,12 @@ def _quality_settings(provider: str, model_name: str, quality: str) -> dict | No
         # A model without "minimal" would run Fast and Normal both at "low";
         # shift up instead: low / medium / high / high.
         levels = _QUALITY_EFFORTS["gemini"]
-        if name in _GEMINI_NO_MINIMAL:
-            levels = levels[1:] + levels[-1:]
+        if _gemini_no_minimal(name):
+            levels = levels[1:] + (("xhigh",) if _gemini_has_xhigh(name) else levels[-1:])
         return {"gemini_thinking_level": levels[idx]}
     efforts = _QUALITY_EFFORTS.get(provider)
+    if provider == "Gemini (Antigravity)" and idx == 3 and name.startswith("gemini-4-neon"):
+        return {"reasoning_effort": "xhigh"}
     return {"reasoning_effort": efforts[idx]} if efforts else {}
 
 
@@ -367,15 +426,17 @@ def _quality_settings(provider: str, model_name: str, quality: str) -> dict | No
 # senders and luna_writer_api callers (the Builder copy's LLM Runner) send the
 # same thing. Each returns the value to send, or None to send nothing.
 def _gemini_is_gen3(model: str) -> bool:
-    """Gemini 3 and the rolling -latest aliases (Gen-3 now) take thinking_level; 2.5 400s on it."""
+    """Gemini 3 and 4 and the rolling -latest aliases (Gen-3 now) take thinking_level; 2.5 400s on it."""
     m = (model or "").lower()
-    return "gemini-3" in m or (m.startswith("gemini-") and m.endswith("-latest"))
+    return "gemini-3" in m or "gemini-4" in m or (m.startswith("gemini-") and m.endswith("-latest"))
 
 
 def _gemini_thinking_level(model: str, level: str) -> str | None:
     m = (model or "").lower()
     if not level or "gemma" in m or "image" in m or "banana" in m or not _gemini_is_gen3(m):
         return None
+    if level == "xhigh" and not _gemini_has_xhigh(m):
+        return "high"  # only Neon and Hydrogen take xhigh
     return level
 
 
@@ -564,7 +625,7 @@ _MODEL_LIST_CACHE_TS: dict[tuple[str, str], float] = {}
 _MODEL_CACHE_TTL_SECONDS = 60
 
 
-def _fetch_models_from_server(base_url: str, api_key: str | None, native: str = "") -> list[str]:
+def _fetch_models_from_server(base_url: str, api_key: str | None, native: str = "", wake: bool = False) -> list[str]:
     """Query the models endpoint. Returns the list of model id strings.
 
     For most providers (OpenAI-compatible), hits `<base>/models` with optional
@@ -578,7 +639,7 @@ def _fetch_models_from_server(base_url: str, api_key: str | None, native: str = 
     if not base_url:
         return []
     if native == "lmstudio":
-        return [m["key"] for m in _lmstudio_models(base_url, api_key) if m.get("type") == "llm"]
+        return [m["key"] for m in _lmstudio_models(base_url, api_key, wake=wake) if m.get("type") == "llm"]
     if native == "anthropic":
         if not api_key:
             return []
@@ -683,14 +744,66 @@ def _lmstudio_request(base_url: str, path: str, api_key: str | None, body: dict 
             f"Start it in LM Studio (Developer > Start server) or run `lms server start`.") from None
 
 
-def _lmstudio_models(base_url: str, api_key: str | None = None) -> list[dict]:
-    """GET /api/v1/models; [] when the server is not running. The keys of the
-    last answer are kept on disk so a model picked while LM Studio was down at
-    ComfyUI start still passes validation."""
+_LMSTUDIO_WAKE_LOCK = threading.Lock()
+_LMSTUDIO_WAKE = {"at": 0.0, "ok": False}
+_LMSTUDIO_WAKE_EVERY = 60.0  # seconds between two tries to start the server
+
+
+def _lmstudio_cli() -> str | None:
+    """LM Studio's own CLI: on PATH, or where LM Studio installs it (~/.lmstudio/bin)."""
+    import shutil
+    found = shutil.which("lms")
+    if found:
+        return found
+    cand = Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms")
+    return str(cand) if cand.is_file() else None
+
+
+def _lmstudio_wake(base_url: str) -> bool:
+    """Start LM Studio's server with `lms server start` when it does not answer (2026-12-04: it was down from
+    08:20 to 17:14 after LM Studio closed, and the node only showed its placeholder). Only for a server on this
+    computer, one try a minute; a caller that waited for another's try gets that try's result. True = started."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(_lmstudio_base(base_url))
+    if (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    with _LMSTUDIO_WAKE_LOCK:
+        if time.time() - _LMSTUDIO_WAKE["at"] < _LMSTUDIO_WAKE_EVERY:
+            return _LMSTUDIO_WAKE["ok"]
+        _LMSTUDIO_WAKE.update(at=time.time(), ok=False)
+        exe = _lmstudio_cli()
+        if not exe:
+            return False
+        import subprocess
+        cmd = [exe, "server", "start"] + (["--port", str(parts.port)] if parts.port else [])
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            ok, said = r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()
+        except Exception as e:
+            ok, said = False, str(e)
+        _LMSTUDIO_WAKE["ok"] = ok
+        print("[Luna-LLMPromptAPI] LM Studio's server was not running: `lms server start` "
+              + ("started it." if ok else f"did not start it: {said[-300:]}"))
+        if ok:
+            for k in [k for k in _STATUS_CACHE if k.startswith("LM Studio|")]:
+                _STATUS_CACHE.pop(k, None)
+        return ok
+
+
+def _lmstudio_models(base_url: str, api_key: str | None = None, wake: bool = False) -> list[dict]:
+    """GET /api/v1/models; [] when the server is not running. wake=True (LM Studio is the node's provider)
+    starts a stopped local server first. The keys of the last answer are kept on disk so a model picked while
+    LM Studio was down at ComfyUI start still passes validation."""
     try:
         models = _lmstudio_request(base_url, "/api/v1/models", api_key, timeout=3.0).get("models") or []
     except Exception:
-        return []
+        if not (wake and _lmstudio_wake(base_url)):
+            return []
+        try:
+            models = _lmstudio_request(base_url, "/api/v1/models", api_key, timeout=10.0).get("models") or []
+        except Exception:
+            return []
     keys = sorted(m["key"] for m in models if m.get("type") == "llm" and m.get("key"))
     if keys and _check_load().get("_lmstudio", {}).get("models") != keys:
         with _model_check_lock:
@@ -828,12 +941,17 @@ def _check_gemini_models_locked(api_key: str, models: list[str], force: bool) ->
 
 
 def _gemini_sort_key(model: str):
-    """Newest Gemini first, then the -latest aliases, then Gemma."""
+    """Newest Gemini first, then the -latest aliases, then Gemma. Gemini 4 goes in the order of Google's
+    models page (Neon, Hydrogen, Carbon, Argon), so a switch to the provider lands on Neon."""
     m = model.lower()
     nums = re.findall(r"\d+(?:\.\d+)?", m.split("-", 2)[1] if m.count("-") else m)
     version = -float(nums[0]) if nums else 0.0
     group = 2 if m.startswith("gemma") else (1 if m.endswith("-latest") else 0)
-    return (group, version, "pro" not in m, "lite" in m, m)
+    named = next((i for i, n in enumerate(_GEMINI_4_ORDER) if m.startswith(f"gemini-4-{n}")), len(_GEMINI_4_ORDER))
+    return (group, version, "pro" not in m, "lite" in m, named, m)
+
+
+_GEMINI_4_ORDER = ("neon", "hydrogen", "carbon", "argon")
 
 
 def _gemini_hidden_models() -> dict[str, dict]:
@@ -868,7 +986,8 @@ def _get_models_for_provider(
 
     raw_models: list[str] = []
     if cfg.get("live_models") and base_url:
-        raw_models = _fetch_models_from_server(base_url, api_key, cfg.get("native_protocol", ""))
+        # The dropdown asks for this provider's list: a stopped LM Studio is started.
+        raw_models = _fetch_models_from_server(base_url, api_key, cfg.get("native_protocol", ""), wake=True)
 
     if not raw_models:
         raw_models = list(cfg.get("fallback_models") or [])
@@ -892,6 +1011,8 @@ def _get_models_for_provider(
         # runs on the Gemini API only; the Vertex list is fixed and was probed.
         hidden = {} if cfg.get("vertex") else _gemini_hidden_models()
         filtered = [m for m in filtered if m not in hidden] or filtered
+        # Past Google's announced retirement date (_GOOGLE_RETIREMENTS) a model leaves the list.
+        filtered = [m for m in filtered if not _google_retired(provider, m)] or filtered
         filtered.sort(key=_gemini_sort_key)
 
     # Sort: keep stable order from the API, just dedupe
@@ -1064,7 +1185,7 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
     badges: list[list[str]] = []
     lm: dict = {}
     if proto == "lmstudio":
-        m = next((x for x in _lmstudio_models(server_url or cfg["base_url"], _resolve_api_key(provider))
+        m = next((x for x in _lmstudio_models(server_url or cfg["base_url"], _resolve_api_key(provider), wake=True)
                   if x.get("key") == model), None)
         if m:
             caps = m.get("capabilities") or {}
@@ -1658,6 +1779,7 @@ def _send_gemini_native(
     elif _is_gen3:
         # No true "off" on Gen-3; "low" is the nearest to disabled.
         _level = thinking_level if (thinking_level and thinking_level != "None") else "low"
+        _level = _gemini_thinking_level(model, _level) or _level  # xhigh only where the model has it
         try:
             think = {"thinking_level": _level}
             if include_thoughts:
@@ -2431,25 +2553,53 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     return answer
 
 
+def _agy_slug(model: str, reasoning_effort: str) -> str:
+    """agy's model name: the level rides in it (gemini-3.8-flash-low / -medium / -high). 3.1 Pro has only low
+    and high; gemini-4-neon also has -xhigh, the other Gemini 4 models stop at -high (`agy models`, 2026-12-04)."""
+    effort = {"none": "low", "low": "low", "medium": "medium", "high": "high",
+              "xhigh": "xhigh", "max": "xhigh"}.get((reasoning_effort or "").lower(), "low")
+    base = re.sub(r"-(low|medium|high|xhigh)$", "", model)
+    if effort == "xhigh" and not base.startswith("gemini-4-neon"):
+        effort = "high"
+    if "pro" in base and effort == "medium":
+        effort = "high"
+    return f"{base}-{effort}"
+
+
+# Keys that would put agy on a paid key instead of the Gemini login.
+_AGY_DROP_ENV = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+def _agy_workdir():
+    """A throwaway folder in the system temp, removed afterwards. Not ComfyUI's temp: that sits in ComfyUI's git
+    repo, and agy reads the repo's AGENTS.md (26 KB, 5,300 tokens a call; MEASURED 2026-12-04)."""
+    import tempfile
+    root = Path(tempfile.gettempdir()) / "llm_prompt_agy"
+    root.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
+
+
 def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str,
                   audio: list[tuple] | None = None) -> str:
-    """Antigravity CLI (`agy`) headless on the Gemini login. TESTED 2026-10-12: it reads
-    prompt.md, looks at the images and listens to the audio in its folder, in plan mode.
+    """Antigravity CLI (`agy`) headless on the Gemini login, as a bare writer (2026-12-04, agy 1.5.24).
+
+    Left alone agy is a coding agent: it loads the user's plugins, skills, MCP servers and hooks from its home
+    (~/.gemini), waits for the MCP servers to start, and reads the request from a file with a tool: 22,900 input
+    tokens for a 4,000-token preset, 17 s. Here it gets a fresh home of its own (the login comes from the Windows
+    keyring, not the home), the preset as a workspace agent file in a folder outside every git repo
+    (_agy_workdir) and the request as one stream-json message on stdin: 5,600 tokens, 8 s (MEASURED 2026-12-04,
+    gemini-3.8-flash-low, the Krea 2 preset). The agent's `tools: []` sends no tool. stream-json refuses image
+    blocks, so images and audio sit in the work folder and the agent gets view_file alone (+140 tokens), which
+    looks at a picture and listens to a WAV with no permission flag (TESTED 2026-12-04: a picture's shape and
+    colours, a spoken sentence word for word).
     audio: (WAV bytes, extension) or (WAV bytes, extension, label) entries; a labelled one is
     named with its label in the attached-files line, as a labelled image is."""
     import base64 as _b64
     exe = _cli_exe("agy", [r"D:\CLI-Data\agy\agy.exe"])
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
-    # The level rides in the model name: gemini-3.8-flash-low / -medium / -high.
-    # 3.1 Pro has only low and high.
-    effort = {"none": "low", "low": "low", "medium": "medium", "high": "high",
-              "xhigh": "high", "max": "high"}.get((reasoning_effort or "").lower(), "low")
-    base = re.sub(r"-(low|medium|high)$", "", model)
-    if "pro" in base and effort == "medium":
-        effort = "high"
-    slug = f"{base}-{effort}"
-    with _cli_workdir() as wd:
+    slug = _agy_slug(model, reasoning_effort)
+    with _agy_workdir() as wd, _agy_workdir() as home:
         # The files sit apart from the text, so a labelled image is named with its label.
         names = []
         for i, (label, b) in enumerate(pictures):
@@ -2461,30 +2611,49 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
             (Path(wd) / f"audio_{i:02d}.{ext}").write_bytes(data)
             names.append(f"audio_{i:02d}.{ext} = {label}" if label else f"audio_{i:02d}.{ext}")
         body = text or "Describe a scene vividly."
-        if system:
-            body = f"SYSTEM INSTRUCTIONS:\n{system}\n\n---\n\n{body}"
         if names:
-            body += "\n\nATTACHED FILES (in this folder): " + ", ".join(names)
-        (Path(wd) / "prompt.md").write_text(body, encoding="utf-8")
-        cmd = [exe, "-p",
-               "Read prompt.md in the current folder and follow it exactly. Look at and listen to the "
-               "attached files it names. Do not write, edit or run anything. Reply with only the final "
-               "answer text.",
-               "--mode", "plan", "--dangerously-skip-permissions", "--model", slug,
-               "--output-format", "json", "--print-timeout", f"{int(timeout)}s"]
+            body += ("\n\nATTACHED FILES (in this folder): " + ", ".join(names)
+                     + ". Look at and listen to each one with view_file before you answer.")
+        agents = Path(wd) / ".agents" / "agents"
+        agents.mkdir(parents=True)
+        rules = (system or "Answer the request.").rstrip() + "\n\nReply with only the final answer text."
+        (agents / "luna-writer.md").write_text(
+            "---\nname: luna-writer\ndescription: Writes one answer.\n"
+            f"tools: {json.dumps(['view_file'] if names else [])}\nmainAgent: true\n---\n\n{rules}\n",
+            encoding="utf-8", newline="\n")
+        # A fresh check stamp: agy skips its update check (it checks at most every 15 minutes).
+        state = Path(home) / ".gemini" / "antigravity-cli"
+        state.mkdir(parents=True)
+        (state / "last_check.timestamp").touch()
+        env = {k: v for k, v in os.environ.items() if k not in _AGY_DROP_ENV}
+        env.update(USERPROFILE=home, HOME=home)
+        line = json.dumps({"event": "user", "message": {"role": "user",
+                                                         "content": [{"type": "text", "text": body}]}})
+        cmd = [exe, "--agent", "luna-writer", "--model", slug, "--input-format", "stream-json",
+               "--output-format", "stream-json", "--disable-slash-commands", "--print-timeout", f"{int(timeout)}s"]
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=None, cwd=wd, timeout=timeout + 15)
-    try:
-        payload = json.loads(p.stdout.strip().splitlines()[-1])
-    except Exception:
-        raise RuntimeError(f"Antigravity CLI returned no JSON (exit {p.returncode}): "
-                           f"{(p.stderr or p.stdout)[-600:]}") from None
-    answer = (payload.get("response") or "").strip()
+        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout + 15, env=env)
+    payload = None
+    for raw in reversed((p.stdout or "").splitlines()):
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "result":
+            payload = event.get("result") if isinstance(event.get("result"), dict) else {}
+            break
+    if payload is None:
+        raise RuntimeError(f"Antigravity CLI returned no result (exit {p.returncode}): "
+                           f"{(p.stderr or p.stdout)[-600:]}")
+    answer = str(payload.get("response") or "").strip()
     if payload.get("status") != "SUCCESS" or not answer:
-        raise RuntimeError(f"Antigravity CLI: status {payload.get('status')}: {(p.stderr or p.stdout)[-400:]}")
+        raise RuntimeError(f"Antigravity CLI: status {payload.get('status')}: "
+                           f"{payload.get('error') or (p.stderr or p.stdout)[-400:]}")
     elapsed = time.perf_counter() - t0
     u = payload.get("usage") or {}
-    print(f"[Luna-LLMPromptAPI] Gemini (Antigravity) | {slug} | {len(names)} file(s) | time={elapsed:.2f}s")
+    print(f"[Luna-LLMPromptAPI] Gemini (Antigravity) | {slug} | {len(names)} file(s) | "
+          f"prompt={u.get('input_tokens')}, completion={u.get('output_tokens')}, "
+          f"thinking={u.get('thinking_tokens')}, time={elapsed:.2f}s")
     _note_run(seconds=round(elapsed, 2), served=slug, tokens_in=u.get("input_tokens"),
               tokens_out=u.get("output_tokens"), reasoning_tokens=u.get("thinking_tokens") or None)
     return answer
@@ -2501,7 +2670,7 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
     context_length is sent for it, because a different one makes LM Studio
     load a second copy and evict the first (TESTED 2026-10-12).
     """
-    info = next((m for m in _lmstudio_models(base_url, api_key) if m.get("key") == model), None)
+    info = next((m for m in _lmstudio_models(base_url, api_key, wake=True) if m.get("key") == model), None)
     if info is None and not _lmstudio_models(base_url, api_key):
         _lmstudio_request(base_url, "/api/v1/models", api_key)  # raises the plain "not running" error
     loaded = bool(info and info.get("loaded_instances"))
@@ -2734,6 +2903,10 @@ def write_prompt_api(
     each right after its label where the route allows text between images, else with the
     labels listed in attach order.
     """
+    replacement = _google_retired(provider, model_name)
+    if replacement:
+        print(f"[Luna-LLMPromptAPI] Google retired {model_name} on {provider}; sending {replacement} instead.")
+        model_name = replacement
     cfg, native_video = _video_route(provider, model_name, video, video_input_mode)
     if video is not None and not native_video:
         raise ValueError("write_prompt_api takes `video` only for native Gemini; "
@@ -3160,9 +3333,9 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.String.Input("stop_sequences", default="", advanced=True,
                                 tooltip="Comma-separated strings that stop generation. Example: 'END,---,EOF'. Empty = default."),
                 io.Int.Input("gemini_thinking_budget", default=0, min=0, max=24576, advanced=True,
-                             tooltip="GEMINI 2.5 AND OLDER ONLY. Reasoning tokens before answering; 0 = no thinking, which is what you want for prompt writing. The node picks the right field for you: Gemini 2.5 gets this, Gemini 3 gets thinking_level below, Gemma gets neither (it rejects both). Nothing to guess — this widget is simply ignored unless the model is a 2.5."),
-                io.Combo.Input("gemini_thinking_level", options=["None", "low", "medium", "high"], default="None", advanced=True,
-                               tooltip="GEMINI 3 ONLY, all tiers. Reasoning depth; None = 'low', the nearest thing to off and the right choice for prompt writing. Ignored unless the model is a Gemini 3 — see the budget widget above."),
+                             tooltip="GEMINI 2.5 AND OLDER ONLY. Reasoning tokens before answering; 0 = no thinking, which is what you want for prompt writing. The node picks the right field for you: Gemini 2.5 gets this, Gemini 3 and 4 get thinking_level below, Gemma gets neither (it rejects both). Nothing to guess — this widget is simply ignored unless the model is a 2.5."),
+                io.Combo.Input("gemini_thinking_level", options=["None", "low", "medium", "high", "xhigh"], default="None", advanced=True,
+                               tooltip="GEMINI 3 AND 4, all tiers. Reasoning depth; None = 'low', the nearest thing to off and the right choice for prompt writing. 'xhigh' only on gemini-4-neon and gemini-4-hydrogen; other models get 'high'. Ignored unless the model is a Gemini 3 or 4 — see the budget widget above."),
                 io.Boolean.Input("enable_caching", default=False, advanced=True,
                                  tooltip="Gemini and Anthropic. Caches the stable prefix to cut cost on repeated variations: Gemini the system + style + canvas, Anthropic the system prompt (the preset), kept 5 minutes; on Anthropic writing the cache costs 1.25x once and each read 0.1x. Needs a ~1024+ token prefix (up to 4096 on some Claude models)."),
                 io.Boolean.Input("disable_thinking", default=True, advanced=True,

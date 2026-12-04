@@ -251,8 +251,7 @@ class GeminiRouteTest(_Base, unittest.TestCase):
             pass
 
         def fake_run(cmd, *, input_text, cwd, timeout, env=None):
-            import pathlib
-            seen["prompt"] = (pathlib.Path(cwd) / "prompt.md").read_text(encoding="utf-8")
+            seen["prompt"] = json.loads(input_text)["message"]["content"][0]["text"]
             raise _Done()
         import tempfile
         with mock.patch.object(self.api, "_cli_run", fake_run), mock.patch.object(self.api, "_cli_exe", lambda *a: "x"), \

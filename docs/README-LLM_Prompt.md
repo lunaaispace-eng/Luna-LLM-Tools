@@ -270,11 +270,13 @@ Like the local node, the API node shows a compact face; every other setting live
 | --- | --- | --- | --- | --- |
 | Gemini 3 (`thinking_level`) | minimal | low | medium | high |
 | Gemini 3.8 Flash / 3.1 Pro (no `minimal`) | low | medium | high | high |
+| Gemini 4 Neon / Hydrogen | low | medium | high | xhigh |
+| Gemini 4 Carbon / Argon | low | medium | high | high |
 | Grok (xAI) | low | medium | high | xhigh |
 | OpenAI | none | low | medium | high |
 | LM Studio | off | on | on | on (models that offer only off / on) |
 | Claude Max, Codex, SuperGrok | low | medium | high | xhigh |
-| Gemini (Antigravity) | -low model | -medium | -high | -high |
+| Gemini (Antigravity) | -low model | -medium | -high | -high (-xhigh on Gemini 4 Neon) |
 
   `custom` uses `reasoning_effort` / `gemini_thinking_level` as set in ⚙. Gemma and Custom servers have no
   reasoning control. Measured on gemini-3.8-flash with the Krea preset: Fast 6 s, Normal 17 s, Ultra 22 s.
@@ -284,6 +286,10 @@ Like the local node, the API node shows a compact face; every other setting live
   their thinking. Measured on grok-4.7 with the MiniMax H3 Image T2I preset, average of 3: API low 13 s, medium 30 s;
   SuperGrok low 35 s, medium 64 s. `high` is left alone and takes 1 to 4 minutes. grok-4.5 at medium: 16 s on the API.
   SuperGrok runs the Grok CLI with the preset as its whole instructions: no tools, no skills, no CLAUDE.md.
+  **Antigravity** runs `agy` as a bare writer: a home of its own, so none of your agy plugins, skills, MCP servers or
+  hooks load (the login comes from the Windows keyring); the preset as its agent; no tools, or only `view_file` when
+  images or audio are attached; a work folder outside every git repo. Measured on gemini-3.8-flash-low with the
+  Krea 2 preset: 5,700 input tokens and 7 s, against 22,900 and 17 s as a full agent.
 - **Last run**: time, tokens, the model that actually answered, and **view thinking** when the provider returns
   its reasoning (Gemini, LM Studio).
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
@@ -303,7 +309,7 @@ Workflows saved with older versions of the node load with their values in the ri
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. | The CLI's own login. |
 | `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox. | The CLI's own login. |
 | `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
-| `Gemini (Antigravity)` | Your Gemini **subscription** through the Antigravity CLI (`agy`), read-only plan mode. | The CLI's own login. |
+| `Gemini (Antigravity)` | Your Gemini **subscription** through the Antigravity CLI (`agy`), as a bare writer with no tools (only `view_file` for images and audio); the Gemini API key is hidden from it. | The CLI's own login. |
 | `Custom` | User-supplied OpenAI-compatible `server_url`. Use this for OpenRouter, llama.cpp server, vLLM, Ollama-compatible gateways, etc. | Optional, depending on server. |
 
 - The subscription providers run the vendor's own CLI headless (the CLI must be installed and logged in).
@@ -313,6 +319,8 @@ Workflows saved with older versions of the node load with their values in the ri
 
 **LM Studio.**
 - The model list, vision and reasoning options and load state come from LM Studio.
+- When LM Studio is the chosen provider and its server on this computer is stopped, the node starts it with LM Studio's
+  own CLI (`lms server start`, about 5 s), at most once a minute. A server on another computer is never started.
 - A model this node loads is unloaded after the run (`unload_after_run`, on by default); a model you or another app
   (e.g. Luna Bridge) already loaded is used as it is and stays loaded.
 - `context_length` (default 8k) applies only when this node loads the model — LM Studio would otherwise load a second
@@ -331,6 +339,11 @@ Workflows saved with older versions of the node load with their values in the ri
   3.8, `gemini-3.5-flash` → 3.6).
 - A run that is answered by another model marks it the same way.
 - Results live in `.api_models_check.json`.
+- Google's announced retirement dates are in the node (read 2026-12-04): on the Gemini API `gemini-4-argon` →
+  `gemini-4-carbon` from 2026-12-15 and `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` from 2027-05-07; on Vertex
+  `gemini-3.7-flash` and `gemini-3.6-flash` → `gemini-4-hydrogen` from 2027-01-28. From that day the model leaves the
+  list, and a saved workflow that still names it runs on the replacement. The Vertex key cannot list models, so its
+  list is fixed: Gemini 4 Neon, Hydrogen, Carbon and Argon, and Gemini 3.8 down to 3.1 Flash-Lite.
 
 - The node intentionally has no `api_key` widget.
 - Keys are read from process environment variables or `.env` files so workflow JSON does not leak credentials.

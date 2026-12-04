@@ -665,7 +665,8 @@ subscriptions, or LM Studio.<br><br>
 <b>Fast</b> asks for the least reasoning the provider allows; <b>Normal</b>, <b>Quality</b> and <b>Ultra</b> ask for
 more. Each card shows what it sends for the chosen model; a dimmed card is the same as the one before it.<br><br>
 <b>↻</b> refreshes the model list. For Gemini it also re-checks every model and hides retired ones.<br>
-<b>LM Studio</b>: a model this node loads is unloaded after the run; one you or Luna Bridge loaded stays.<br>
+<b>LM Studio</b>: a stopped server is started (<code>lms server start</code>). A model this node loads is unloaded
+after the run; one you or Luna Bridge loaded stays.<br>
 <b>Audio</b> works with Gemini and Gemini (Antigravity).<br><br>
 <b>⚙</b> opens every setting; changing the reasoning there switches to <b>custom</b>, <b>reset</b> goes back.
 <b>✎ idea</b> opens a large editor (Ctrl+Enter saves, Esc cancels).`;

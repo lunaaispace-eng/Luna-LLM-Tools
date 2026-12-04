@@ -472,7 +472,8 @@ class WriterApiCoreTest(unittest.TestCase):
             self.assertEqual(blocks[1]["text"], "Image 1 (edit base, 10x6)")
             with self.assertRaises(_Done):
                 self.mod._send_agy_cli("gemini-3.8-flash", msgs, 10.0, "low")
-            self.assertIn("image_00.png = Image 1 (edit base, 10x6)", seen["prompt.md"])
+            request = json.loads(seen["input"])["message"]["content"][0]["text"]
+            self.assertIn("image_00.png = Image 1 (edit base, 10x6)", request)
             with self.assertRaises(_Done):
                 self.mod._send_grok_cli("grok-4.7", msgs, 10.0, "low")
             blocks = json.loads(seen["prompt.json"])
