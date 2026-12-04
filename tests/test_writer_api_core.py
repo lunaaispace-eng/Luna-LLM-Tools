@@ -166,7 +166,10 @@ class WriterApiCoreTest(unittest.TestCase):
                                          image=_image())
                 name, args, _ = rec.one()
                 self.assertEqual(name, send)
-                self.assertEqual(_norm(args[1]), EXPECTED_MESSAGES)
+                want = json.loads(json.dumps(EXPECTED_MESSAGES))
+                if provider == "Grok (SuperGrok)":  # the node's default effort is low: the thinking note follows
+                    want[0]["content"] += self.mod._GROK_BRIEF_NOTE
+                self.assertEqual(_norm(args[1]), want)
                 self.assertEqual(args[2:], (120.0, "low"))
                 self.assertEqual(out.args, ("A", "B", ""))
 

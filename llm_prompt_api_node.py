@@ -23,6 +23,7 @@ Design principles:
 from __future__ import annotations
 
 import hashlib
+import http.client
 from contextlib import nullcontext
 import json
 import os
@@ -379,19 +380,51 @@ def _gemini_thinking_level(model: str, level: str) -> str | None:
 
 
 def _grok_effort(model: str, effort: str) -> str | None:
-    """reasoning_effort for an xAI model (verified live 2026-10-04): no "none" on xAI, "low" is the floor;
-    only 4.3 / 4.5 / 4.6 / 4.7 / multi-agent take it (the 4.20 reasoning pair 400s); "xhigh" only on 4.6 / 4.7 /
-    multi-agent, "high" elsewhere."""
+    """reasoning_effort for an xAI model (every level sent live 2026-12-02): low / medium / high / xhigh on 4.6, 4.7
+    and multi-agent; 4.5 takes xhigh as "high"; "none" (thinking off) only on 4.3, "low" is the floor elsewhere; the
+    4.20 reasoning pair 400s on the field. xAI's own default is "high" (4.3: "low")."""
     m = (model or "").lower()
     if not effort:
         return None
-    if effort == "none":
+    if effort == "none" and "grok-4.3" not in m:
         effort = "low"
     if not any(t in m for t in ("grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7", "multi-agent")):
         return None
     if effort == "xhigh" and not any(t in m for t in ("grok-4.6", "grok-4.7", "multi-agent")):
         effort = "high"
     return effort
+
+
+# grok-4.6 / 4.7 write the whole prompt in their thinking and re-check it against every rule of a long preset:
+# 7,000-11,000 thinking tokens at "medium" for a 400-token answer, 80-130 s (measured 2026-12-02). This note, at the
+# end of the system prompt, cuts that to about a third and the answer keeps its length. Only at low and medium:
+# high and xhigh ask for the long thinking.
+_GROK_BRIEF_NOTE = ("\n\nThink briefly: settle the scene once, then write the prompt. Do not draft, count words, "
+                    "revise or re-check it in your thinking.")
+
+
+def _grok_brief_note(provider: str, model: str, effort: str) -> str:
+    """The thinking note for this Grok call, "" when it gets none."""
+    if provider not in ("Grok (xAI)", "Grok (SuperGrok)"):
+        return ""
+    e = (effort or "").lower()
+    if provider == "Grok (SuperGrok)" and e == "none":
+        e = "low"  # _cli_effort sends it as low
+    return _GROK_BRIEF_NOTE if _grok_effort(model, e) in ("low", "medium") else ""
+
+
+# Seconds a Grok call gets at least, by effort (grok-4.7 took up to 206 s at medium through the CLI and 215 s at high
+# on the API; None = the model's default, "high"). A higher timeout_seconds still wins.
+_GROK_TIMEOUT_FLOOR = {"low": 180.0, "medium": 300.0, "high": 600.0, "xhigh": 900.0, None: 600.0}
+
+
+def _grok_timeout(timeout: float, effort: str | None) -> float:
+    floor = _GROK_TIMEOUT_FLOOR.get(effort, 0.0)
+    if timeout >= floor:
+        return timeout
+    print(f"[Luna-LLMPromptAPI] Grok reasoning_effort={effort or 'model default'}: "
+          f"timeout raised {timeout:.0f}s -> {floor:.0f}s")
+    return floor
 
 
 def _openai_effort(model: str, effort: str) -> str | None:
@@ -447,7 +480,7 @@ def _request_quality_settings(provider: str, model_name: str, quality: str) -> d
     effort = settings.get("reasoning_effort")
     if provider == "OpenAI":
         effort = _openai_effort(model_name, effort)
-    elif provider == "Grok (xAI)":
+    elif provider in ("Grok (xAI)", "Grok (SuperGrok)"):
         effort = _grok_effort(model_name, effort)
     elif provider == "Anthropic":
         effort = _anthropic_effort(model_name, effort)
@@ -1238,9 +1271,9 @@ def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
         # reasoning/non-reasoning pair 400s on it, so drop it there. "xhigh" is
         # verified on 4.6 and 4.7; 4.5 treats it as "high", so send "high".
         if "reasoning_effort" in p:
-            # "none" exists for OpenAI but NOT for xAI — reasoning cannot be
-            # disabled, "low" is the floor (4.7: "This model does not support
-            # `reasoning_effort` value `none`."). Clamp instead of 400.
+            # "none" exists only on 4.3 — elsewhere "low" is the floor (4.7:
+            # "This model does not support `reasoning_effort` value `none`.").
+            # Clamp instead of 400.
             # The rules live in _grok_effort (shared with luna_writer_api).
             effort = _grok_effort(_m, p["reasoning_effort"])
             if effort:
@@ -1803,7 +1836,10 @@ def _send_chat_completion(
     # High reasoning on a long preset outlasts the 120 s default (grok-4.7, 8k-token
     # prompt: two 120 s timeouts at high, 95 s at medium, 2026-11-16). A floor, so a
     # higher timeout_seconds still wins.
-    if payload.get("reasoning_effort") in ("high", "xhigh") and timeout < _HIGH_EFFORT_TIMEOUT:
+    is_grok = provider == "Grok (xAI)"
+    if is_grok and _grok_effort(model, "low") is not None:
+        timeout = _grok_timeout(timeout, payload.get("reasoning_effort"))
+    elif payload.get("reasoning_effort") in ("high", "xhigh") and timeout < _HIGH_EFFORT_TIMEOUT:
         print(f"[Luna-LLMPromptAPI] reasoning_effort={payload['reasoning_effort']}: "
               f"timeout raised {timeout:.0f}s -> {_HIGH_EFFORT_TIMEOUT:.0f}s")
         timeout = _HIGH_EFFORT_TIMEOUT
@@ -1843,11 +1879,14 @@ def _send_chat_completion(
         except urllib.error.URLError as e:
             raise RuntimeError(f"Cannot reach {url}: {e.reason}") from None
         except TimeoutError:
-            if attempt == 0:
+            # A Grok call that ran out of time would only think the same way again, and bill twice.
+            if attempt == 0 and not is_grok:
                 print(f"[Luna-LLMPromptAPI] Timeout on attempt {attempt+1}, retrying...")
                 last_err = TimeoutError("first attempt timed out")
                 continue
             raise RuntimeError(f"Timed out after {timeout}s waiting for {url}") from None
+        except (OSError, http.client.HTTPException) as e:
+            raise RuntimeError(f"Connection to {url} lost: {e!r}") from None
     else:
         # Loop exited without break — both attempts failed
         raise RuntimeError(f"Both attempts failed: {last_err}") from None
@@ -1884,17 +1923,20 @@ def _send_chat_completion(
     usage = data.get("usage") or {}
     pt = usage.get("prompt_tokens")
     ct = usage.get("completion_tokens")
+    details = usage.get("completion_tokens_details")
+    thought = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    think_note = (f", reasoning={thought} (effort={payload.get('reasoning_effort', 'model default')})"
+                  if thought is not None else "")
     cached = usage.get("prompt_tokens_details", {}).get("cached_tokens") if isinstance(usage.get("prompt_tokens_details"), dict) else None
     cache_note = f", cached={cached}" if cached else ""
     print(
         f"[Luna-LLMPromptAPI] {provider} | {model} | "
-        f"prompt={pt}, completion={ct}{cache_note}, time={elapsed:.2f}s"
+        f"prompt={pt}, completion={ct}{cache_note}{think_note}, time={elapsed:.2f}s"
     )
-    details = usage.get("completion_tokens_details")
     reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
     _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, served=data.get("model") or model,
               finish=str(first.get("finish_reason") or ""),
-              reasoning_tokens=details.get("reasoning_tokens") if isinstance(details, dict) else None,
+              reasoning_tokens=thought,
               reasoning=reasoning.strip() if isinstance(reasoning, str) else "")
 
     return str(content or "").strip()
@@ -2176,7 +2218,7 @@ def _cli_workdir():
     except Exception:
         root = Path(tempfile.gettempdir()) / "llm_prompt_cli"
     root.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryDirectory(dir=str(root))
+    return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
 
 
 def _cli_effort(reasoning_effort: str) -> str | None:
@@ -2189,12 +2231,23 @@ def _cli_effort(reasoning_effort: str) -> str | None:
 def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float,
              env: dict | None = None):
     import subprocess
+    proc = subprocess.Popen(cmd, stdin=None if input_text is None else subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
     try:
-        return subprocess.run(cmd, input=input_text, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", cwd=cwd, env=env,
-                              timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"{Path(cmd[0]).name} did not answer within {timeout:.0f}s.") from None
+        out, err = proc.communicate(input_text, timeout=timeout)
+    except BaseException as e:
+        # The CLIs start children (MCP servers); left alive they hold the pipes and the work folder.
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            pass
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise RuntimeError(f"{Path(cmd[0]).name} did not answer within {timeout:.0f}s.") from None
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
@@ -2284,8 +2337,21 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
 _GROK_IMAGE_SIDE = 768  # longest side (the old sender's top size) of each image sent to the Grok CLI
 
 
+# What the Grok CLI must not load for a prompt: Claude's and Cursor's skills, rules and MCP servers, memory, subagents.
+# The MCP servers in Grok's own config.toml still start (nothing but that file turns them off); none reaches the model.
+_GROK_CLI_ENV = {f"GROK_{v}_{c}_ENABLED": "0" for v in ("CLAUDE", "CURSOR")
+                 for c in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS")}
+_GROK_CLI_ENV.update(GROK_MEMORY="0", GROK_SUBAGENTS="0", GROK_WEB_FETCH="0", GROK_WORKFLOWS="0",
+                     GROK_GOAL="0", GROK_DISABLE_AUTOUPDATER="1")
+
+
 def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
-    """Grok CLI headless on the grok.com (SuperGrok) login. Live-tested 2026-10-04."""
+    """Grok CLI headless on the grok.com (SuperGrok) login. Live-tested 2026-12-02 on grok 1.0.77.
+
+    The CLI is a coding agent: left alone it puts its own system prompt, 25 tool definitions, every skill and
+    CLAUDE.md on the machine (20,000 tokens) around the prompt. The preset goes in as an agent definition whose
+    promptMode replaces that system prompt, with no skills and no tools. `--tools ""` removes nothing (an entry
+    that names no tool leaves the others), so one tool is allowed and the same one denied."""
     import base64 as _b64
     from PIL import Image as _Image
     import io as _stdio  # module-level `io` is comfy_api.latest.io
@@ -2294,19 +2360,23 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     text = "\n\n".join(t for t in texts if t)
     images = [b for _, b in pictures]
     env = {k: v for k, v in os.environ.items() if k not in ("XAI_API_KEY", "GROK_API_KEY")}
+    env.update(_GROK_CLI_ENV)
+    effort = _cli_effort(reasoning_effort)  # "none" is "low" here; then the model's own levels (4.5 ends at high)
+    effort = _grok_effort(model, effort) or effort
+    timeout = _grok_timeout(timeout, effort)
     with _cli_workdir() as wd:
-        base = [exe, "-m", model, "--output-format", "json", "--tools", "", "--max-turns", "1",
-                "--no-subagents", "--cwd", wd]
-        effort = _cli_effort(reasoning_effort)
+        agent = Path(wd) / "writer.md"
+        # ${{ }} and ${% %} are the CLI's own template marks in an agent file.
+        rules = (system or "Answer the request.").replace("${{", "$ {{").replace("${%", "$ {%")
+        agent.write_text("---\nname: luna-writer\ndescription: Writes one prompt.\npromptMode: full\ntools: []\n"
+                         f"discoverSkills: false\nagentsMd: false\n---\n{rules}\n", encoding="utf-8", newline="\n")
+        base = [exe, "-m", model, "--output-format", "json", "--agent", str(agent),
+                "--tools", "todo_write", "--disallowed-tools", "todo_write,search_tool,use_tool",
+                "--disable-web-search", "--no-plan", "--no-subagents", "--max-turns", "1", "--verbatim",
+                "--cwd", wd]
         if effort:
             base += ["--reasoning-effort", effort]
-        # Short presets ride as the system prompt; long ones go into the text
-        # so the command line stays under the Windows limit.
         body = text or "Describe a scene vividly."
-        if system and len(system) <= 6000:
-            base += ["--system-prompt-override", system]
-        elif system:
-            body = f"INSTRUCTIONS:\n{system}\n\n---\n\n{body}"
         note = ""
         if images:
             # --prompt-file takes the JSON content blocks too (TESTED 2026-11-16 on
@@ -2335,15 +2405,29 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     try:
         payload = json.loads(p.stdout)
     except Exception:
+        payload = None
+    if not isinstance(payload, dict):
         raise RuntimeError(f"Grok CLI returned no JSON (exit {p.returncode}): "
-                           f"{(p.stderr or p.stdout)[-600:]}") from None
-    answer = (payload.get("text") or "").strip()
+                           f"{(p.stderr or p.stdout)[-600:]}")
+    if payload.get("type") == "error":
+        raise RuntimeError(f"Grok CLI: {payload.get('message')}")
+    answer = str(payload.get("text") or "").strip()
     if not answer:
         raise RuntimeError(f"Grok CLI returned no text (stopReason={payload.get('stopReason')}).")
     elapsed = time.perf_counter() - t0
+    u = payload.get("usage")
+    u = u if isinstance(u, dict) else {}
+    tin = ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)) or None
+    thought = u.get("reasoning_tokens")
+    tout = u.get("output_tokens")  # the CLI counts the thinking in it; the API route does not
+    if tout is not None:
+        tout = max(0, tout - (thought or 0))
     print(f"[Luna-LLMPromptAPI] Grok (SuperGrok) | {model} | {note or 'text only'} | "
+          f"prompt={tin}, completion={tout}, reasoning={thought} (effort={effort or 'model default'}), "
           f"time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), served=model, finish=str(payload.get("stopReason") or ""))
+    _note_run(seconds=round(elapsed, 2), served=model, finish=str(payload.get("stopReason") or ""),
+              tokens_in=tin, tokens_out=tout, reasoning_tokens=thought,
+              reasoning=str(payload.get("thought") or "").strip())
     return answer
 
 
@@ -2800,6 +2884,9 @@ def write_prompt_api(
                     "If there is no negative prompt, write [POSITIVE] then your prompt and stop."
                 )
 
+    if sys_prompt:
+        sys_prompt += _grok_brief_note(provider, model_name, reasoning_effort)
+
     # Canvas dims. The node's execute() has already applied its image-dims
     # fallback, so composition stays aspect-ratio-driven.
     eff_w, eff_h = width, height
@@ -3057,7 +3144,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Int.Input("max_tokens", default=4096, min=64, max=32000,
                              tooltip="Ceiling on the reply length, not a target — the model stops when it is done. Rough sizes: an H3 prompt at 350-500 words is ~800-1200 tokens; a Vision Reader block is ~150 per image. 4096 covers both with room to spare. Raise it only for long multi-scene lists. Too LOW is the dangerous direction — the reply is cut off mid-sentence. Anthropic: thinking tokens count against the limit, so the node adds room for them by effort (8k at low up to 48k at xhigh); only tokens produced are billed."),
                 io.Int.Input("seed", default=0, min=0, max=2**32 - 1,
-                             tooltip="Random seed. 0 = non-deterministic (the provider picks). Cloud APIs treat this as best-effort."),
+                             tooltip="Random seed. 0 = non-deterministic (the provider picks). Cloud APIs treat this as best-effort. control after generate: fixed = the node keeps its last prompt while nothing else changes (no new API call); randomize = a new prompt every run."),
 
                 # ===== ADVANCED (collapsed by default) =====
                 io.Float.Input("temperature", default=0.7, min=0.0, max=2.0, step=0.05, advanced=True,
@@ -3081,7 +3168,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("disable_thinking", default=True, advanced=True,
                                  tooltip="Strips any <think> reasoning from the OUTPUT as a safety net. For Gemini, set the thinking budget/level to 0/None to disable at the source."),
                 io.Int.Input("timeout_seconds", default=120, min=5, max=600, advanced=True,
-                             tooltip="HTTP timeout for the chat call. A call at reasoning high or xhigh waits at least 300 s, whatever this says."),
+                             tooltip="HTTP timeout for the chat call. A call at reasoning high or xhigh waits at least 300 s, whatever this says; Grok 4.3 to 4.7 wait at least 180 s at low, 300 at medium, 600 at high, 900 at xhigh. A Grok call is not resent after a timeout."),
                 io.Float.Input("vision_mp", default=0.0, min=0.0, max=8.0, step=0.1, advanced=True,
                                tooltip="Downscale input images to at most this many megapixels before encoding. 0 = off (send at full size). ~1.0 is plenty for reference reading and saves context and time."),
                 io.Combo.Input("validate", options=["off", "h3"], default="off", advanced=True,
@@ -3092,7 +3179,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("auto_settings", default=True, advanced=True,
                                  tooltip="ON = the node sets temperature / top_p / top_k / presence_penalty to the official values for the chosen model family, every run, ignoring the sliders above. Gemma 4: 1.0 / 0.95 / 64. Qwen 3 instruct: 0.7 / 0.8 / 20. Qwen-VL: 0.7 / 0.9 / 20. Gemini, Grok and OpenAI have no published table - for those the sliders are used as-is and the console says so. OFF = your slider values always."),
                 io.Combo.Input("reasoning_effort", options=["none", "low", "medium", "high", "xhigh", "default"], default="low", advanced=True,
-                               tooltip="GROK 4.5 / 4.6 / 4.20-multi-agent, OPENAI GPT-5.6 and ANTHROPIC (Claude) only; ignored by Gemini and everything else.\n\nGROK: reasoning CANNOT be turned off - 'low' is the floor and the right pick for prompt writing, so it is the default. 'none' is clamped to 'low'. 'xhigh' needs grok-4.6+; on 4.5 the node sends 'high'. 'default' sends NOTHING and lets xAI pick, which is 'high' - that cost 75-110s per prompt on grok-4.6 (2026-08-29), so choose it deliberately.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
+                               tooltip="GROK 4.3 to 4.7 / 4.20-multi-agent, OPENAI GPT-5.6 and ANTHROPIC (Claude) only; ignored by Gemini and everything else.\n\nGROK (xAI and SuperGrok): low / medium / high / xhigh. 'low' is the floor and the right pick for prompt writing; 'none' is sent as 'low', and turns thinking off only on grok-4.3 (xAI). 'xhigh' needs grok-4.6+; on 4.5 it is 'high'. 'default' sends NOTHING and xAI picks 'high' (4.3: 'low'). At low and medium the node also tells Grok to think briefly, because 4.6 and 4.7 otherwise rewrite the prompt many times in their thinking. High took 2 to 4 minutes on grok-4.7.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
 
                 # ===== Optional connections =====
                 io.String.Input("style", optional=True, force_input=True,
@@ -3163,8 +3250,14 @@ class LLMPromptAPINode(io.ComfyNode):
         )
 
     @classmethod
-    def fingerprint_inputs(cls, **kwargs):
-        return float("nan")
+    def fingerprint_inputs(cls, system_prompt: str = "None", custom_system_prompt: str = "", **kwargs):
+        """Cached like any node (2026-11-27; it returned NaN and ran on every queue, whatever the seed).
+        A fixed seed with the same inputs reuses the last prompt and calls no API; randomize changes the
+        seed, so it runs. The preset is read from disk by name, so its text counts too: an edited preset runs."""
+        text = (custom_system_prompt or "").strip()
+        if not text and system_prompt and system_prompt != "None":
+            text = load_system_prompts().get(_canonical_preset_title(system_prompt), "")
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------------
     # Entry point

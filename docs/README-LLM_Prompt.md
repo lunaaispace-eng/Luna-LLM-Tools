@@ -278,6 +278,12 @@ Like the local node, the API node shows a compact face; every other setting live
 
   `custom` uses `reasoning_effort` / `gemini_thinking_level` as set in ⚙. Gemma and Custom servers have no
   reasoning control. Measured on gemini-3.8-flash with the Krea preset: Fast 6 s, Normal 17 s, Ultra 22 s.
+  **Grok** (xAI and SuperGrok): `low` / `medium` / `high` / `xhigh` on 4.6 and 4.7; 4.5 runs `xhigh` as `high`; `none`
+  (thinking off) exists only on 4.3 over the API; the 4.20 pair takes no level. Left unset, xAI picks `high` (4.3: `low`).
+  At `low` and `medium` the node tells Grok to think briefly: 4.6 and 4.7 otherwise rewrite the prompt many times in
+  their thinking. Measured on grok-4.7 with the MiniMax H3 Image T2I preset, average of 3: API low 13 s, medium 30 s;
+  SuperGrok low 35 s, medium 64 s. `high` is left alone and takes 1 to 4 minutes. grok-4.5 at medium: 16 s on the API.
+  SuperGrok runs the Grok CLI with the preset as its whole instructions: no tools, no skills, no CLAUDE.md.
 - **Last run**: time, tokens, the model that actually answered, and **view thinking** when the provider returns
   its reasoning (Gemini, LM Studio).
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
