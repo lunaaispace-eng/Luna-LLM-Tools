@@ -549,7 +549,7 @@ Preset files live in:
 prompts/*.md
 ```
 
-Current library size: 26 Markdown presets.
+Current library size: 25 Markdown presets.
 
 Each file can include YAML frontmatter:
 
@@ -562,7 +562,7 @@ labels: minimax
 System prompt text...
 ```
 
-If no title is provided, the filename is converted into a display label.
+If no title is provided, the filename is converted into a display label. When renaming a preset, set `previous_title:` to the old title so saved workflows still select it.
 
 `labels:` is optional: the tags the preset writes for pictures, clips and sounds — `minimax` (`<Picture N>`,
 `<Video N>`, `<Audio N>`), `qwen` (`<imageN>`), `cloud` (`Image N`) or `grok` (`<IMAGE_n>`). The 7 `MinimaxH3_*`
@@ -572,11 +572,9 @@ Current preset files:
 
 ```text
 Backgrounds.md
-describe_image.md
 Ideogram4 Architect v4.md
 Ideogram_Prompt.md
 illustrious.md
-image_analysis.md
 image_caption.md
 image_edit.md
 Krea2_Architect.md
@@ -588,6 +586,7 @@ MinimaxH3_Ref2VA_Architect.md
 MinimaxH3_Ref2VA_Song_Architect.md
 MinimaxH3_ref2va_Vision.md
 MinimaxH3_T2V_Architect.md
+MOSS_Image_Architect.md
 multi_image_compose.md
 pony.md
 prompt Architect.md

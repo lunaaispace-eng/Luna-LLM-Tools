@@ -1,5 +1,6 @@
 ---
-title: Ideogram_Prompt
+title: Ideogram Prompt
+previous_title: "Ideogram_Prompt"
 ---
 
 [SYSTEM]

@@ -238,7 +238,7 @@ def load_system_prompts() -> dict[str, str]:
     """Load all .md files from the prompts/ folder (not its subfolders).
 
     Each file becomes a preset. Optional YAML frontmatter (between --- markers)
-    can set: title: Display Name Override
+    can set title for the dropdown and previous_title for a saved preset name.
 
     prompts/private/ is not read (excluded 2026-11-16, `SPEC.md` § 1).
     """
@@ -294,7 +294,24 @@ def load_preset_rows() -> dict[str, str]:
     return rows
 
 
+def _load_preset_aliases() -> dict[str, str]:
+    """Map saved preset names to the current titles."""
+    entries = _read_presets()
+    titles = {title for title, _content, _meta in entries}
+    aliases = {}
+    for title, _content, meta in entries:
+        previous = meta.get("previous_title")
+        if isinstance(previous, str) and previous and previous not in titles:
+            aliases[previous] = title
+    return aliases
+
+
 SYSTEM_PROMPTS = load_system_prompts()
+PRESET_ALIASES = _load_preset_aliases()
+
+
+def _canonical_preset_title(title: str) -> str:
+    return PRESET_ALIASES.get(title, title)
 
 # ---------------------------------------------------------------------------
 # Model folder scanner â€” replaces static gguf_models.json catalog
@@ -815,7 +832,7 @@ def _preset_row(system_prompt, custom_system_prompt) -> str | None:
     """The row the chosen preset writes its tags in, or None (no `labels:`, "None", or custom instructions in use)."""
     if custom_system_prompt and str(custom_system_prompt).strip():
         return None
-    return load_preset_rows().get(system_prompt)
+    return load_preset_rows().get(_canonical_preset_title(system_prompt))
 
 
 def _naming_prepare(asset_brief, refs, user_prompt, preset_row, n_pictures: int, hear: bool = True,
@@ -2458,7 +2475,7 @@ class _LLMRunner:
         if custom_system_prompt and custom_system_prompt.strip():
             sys_prompt = custom_system_prompt.strip()
         else:
-            sys_prompt = SYSTEM_PROMPTS.get(system_prompt, "")
+            sys_prompt = SYSTEM_PROMPTS.get(_canonical_preset_title(system_prompt), "")
 
         if not sys_prompt:
             sys_prompt = (
@@ -2746,7 +2763,7 @@ class LLMPromptNode(io.ComfyNode):
         # without a restart (same behaviour as the old INPUT_TYPES).
         models = _refresh_model_list()
         model_keys = sorted(models.keys()) or ["(no .gguf files found in models/LLM)"]
-        prompt_presets = list(SYSTEM_PROMPTS.keys()) if SYSTEM_PROMPTS else ["(add .md files to prompts/)"]
+        prompt_presets = sorted(SYSTEM_PROMPTS, key=str.casefold) or ["(add .md files to prompts/)"]
         gpu_list = [f"cuda:{i}" for i in range(torch.cuda.device_count())]
         device_options = ["auto", "cpu", "mps"] + gpu_list
 
@@ -2764,7 +2781,8 @@ class LLMPromptNode(io.ComfyNode):
                 io.Combo.Input("model_name", options=model_keys, default=model_keys[0],
                                tooltip="Which local model to use - pick a Qwen or Gemma file from models/LLM. "
                                        "Vision needs a matching mmproj in the same folder."),
-                io.Combo.Input("system_prompt", options=prompt_presets, default=prompt_presets[0],
+                io.Combo.Input("system_prompt", options=[*prompt_presets, *PRESET_ALIASES], default=prompt_presets[0],
+                               extra_dict={"preset_aliases": PRESET_ALIASES},
                                tooltip="Prompt-style preset from your prompts folder "
                                        "(Reverse Engineered, Style Transfer, SDXL...)."),
                 io.String.Input("custom_system_prompt", multiline=True, default="",

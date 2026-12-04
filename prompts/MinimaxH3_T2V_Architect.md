@@ -1,5 +1,6 @@
 ---
-title: MinimaxH3 T2V Architect
+title: MiniMax H3 T2V Architect
+previous_title: "MinimaxH3 T2V Architect"
 labels: minimax
 ---
 

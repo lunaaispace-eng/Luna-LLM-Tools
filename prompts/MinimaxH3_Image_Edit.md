@@ -1,5 +1,6 @@
 ---
-title: MinimaxH3 Image Edit
+title: MiniMax H3 Image Edit
+previous_title: "MinimaxH3 Image Edit"
 labels: minimax
 ---
 

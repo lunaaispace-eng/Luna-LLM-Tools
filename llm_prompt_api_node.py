@@ -37,6 +37,8 @@ from typing import Any
 # Reuse helpers from the sister GGUF node
 from .llm_prompt_node import (
     load_system_prompts,
+    PRESET_ALIASES,
+    _canonical_preset_title,
     _build_canvas_profile,
     _tensor_to_base64_png,
     _sample_video_frames,
@@ -2723,7 +2725,7 @@ def write_prompt_api(
         sys_prompt = custom_system_prompt.strip()
     elif system_prompt and system_prompt != "None":
         prompts = load_system_prompts()
-        sys_prompt = prompts.get(system_prompt, "")
+        sys_prompt = prompts.get(_canonical_preset_title(system_prompt), "")
     else:
         sys_prompt = ""
 
@@ -2989,7 +2991,7 @@ class LLMPromptAPINode(io.ComfyNode):
     @classmethod
     def define_schema(cls) -> io.Schema:
         prompts = load_system_prompts()
-        prompt_names = ["None"] + sorted(prompts.keys())
+        prompt_names = ["None", *sorted(prompts, key=str.casefold)]
         providers = list(PROVIDERS.keys())
         default_provider = providers[0]
 
@@ -3036,7 +3038,8 @@ class LLMPromptAPINode(io.ComfyNode):
                                 tooltip="Override the provider's default URL. Required for the Custom provider. Leave empty to use the provider default."),
                 io.Combo.Input("model_filter", options=["all", "text only", "vision", "multimodal"], default="all",
                                tooltip="Filter the model dropdown by capability. 'vision' shows models that accept images. 'multimodal' shows models accepting multiple input types."),
-                io.Combo.Input("system_prompt", options=prompt_names, default=prompt_names[0],
+                io.Combo.Input("system_prompt", options=[*prompt_names, *PRESET_ALIASES], default=prompt_names[0],
+                               extra_dict={"preset_aliases": PRESET_ALIASES},
                                tooltip="System prompt preset loaded from prompts/*.md. Choose None to use only custom_system_prompt."),
                 io.String.Input("custom_system_prompt", multiline=True, default="",
                                 tooltip="Override the preset. If non-empty, replaces whatever the preset would have been."),

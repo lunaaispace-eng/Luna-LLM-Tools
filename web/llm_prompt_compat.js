@@ -16,6 +16,8 @@
 import { app } from "/scripts/app.js";
 
 const NODE = "Luna-LLMPrompt";
+// The preset slot predates the widget layout changes in both writers.
+const PRESET_INDEX = new Map([[NODE, 1], ["Luna-LLMPromptAPI", 4]]);
 const COMMON = ["model_name", "system_prompt", "custom_system_prompt", "user_prompt", "output_format"];
 const AUG = [...COMMON, "split_output", "auto_settings", "disable_thinking", "temperature", "max_tokens", "n_ctx",
     "seed", "control_after_generate", "keep_model_loaded", "top_p", "top_k", "min_p", "repetition_penalty",
@@ -154,22 +156,54 @@ export function remapOldValues(node, values, forced = null) {
     return true;
 }
 
+function migratePresetSelection(node, info, index, aliases) {
+    const positional = info?.widgets_values;
+    const named = info?.widgets_values_named;
+    const selected = named?.system_prompt ?? positional?.[index];
+    if (Array.isArray(positional) && Object.hasOwn(aliases, positional[index])) {
+        positional[index] = aliases[positional[index]];
+    }
+    if (named && Object.hasOwn(aliases, named.system_prompt)) {
+        named.system_prompt = aliases[named.system_prompt];
+    }
+    const widget = node.widgets?.find((w) => w.name === "system_prompt");
+    if (widget && Object.hasOwn(aliases, selected)) widget.value = aliases[selected];
+}
+
 app.registerExtension({
     name: "Luna-LLMPrompt.Compat",
     async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData.name !== NODE || nodeType.prototype.__llmCompatWrapped) return;
+        const presetIndex = PRESET_INDEX.get(nodeData.name);
+        if (presetIndex === undefined || nodeType.prototype.__llmCompatWrapped) return;
         nodeType.prototype.__llmCompatWrapped = true;
+        const input = nodeData.input?.required?.system_prompt;
+        const aliases = input?.[1]?.preset_aliases ?? {};
+        // The server accepts old names for queued API workflows. The menu lists current titles.
+        const visibleTitle = (value) => !Object.hasOwn(aliases, value);
+        if (Array.isArray(input?.[0])) input[0] = input[0].filter(visibleTitle);
+        if (Array.isArray(input?.[1]?.options)) input[1].options = input[1].options.filter(visibleTitle);
+        const onNodeCreated = nodeType.prototype.onNodeCreated;
+        nodeType.prototype.onNodeCreated = function () {
+            const result = onNodeCreated?.apply(this, arguments);
+            const widget = this.widgets?.find((w) => w.name === "system_prompt");
+            if (Array.isArray(widget?.options?.values)) {
+                widget.options.values = widget.options.values.filter(visibleTitle);
+            }
+            return result;
+        };
         const onConfigure = nodeType.prototype.onConfigure;
         // Synchronous, inside configure: the change tracker takes its baseline
         // after the load, so an untouched old workflow is not flagged modified.
         nodeType.prototype.onConfigure = function (info) {
             try {
-                const repaired = remapOldValues(this, info?.widgets_values) || repairShifted(this, info?.widgets_values);
-                markCustomIfNoQuality(this, info);
-                // A repaired list ran with shifted values; its quality slot held a
-                // stray value too, so it runs as saved originally: custom.
-                if (repaired) { const q = this.widgets.find((w) => w.name === "quality"); if (q) q.value = "custom"; }
-            } catch (e) { console.error("[Luna-LLMPrompt] compat", e); }
+                migratePresetSelection(this, info, presetIndex, aliases);
+                if (nodeData.name === NODE) {
+                    const repaired = remapOldValues(this, info?.widgets_values) || repairShifted(this, info?.widgets_values);
+                    markCustomIfNoQuality(this, info);
+                    // A repaired list ran with shifted values; keep its saved settings.
+                    if (repaired) { const q = this.widgets.find((w) => w.name === "quality"); if (q) q.value = "custom"; }
+                }
+            } catch (e) { console.error(`[${nodeData.name}] compat`, e); }
             return onConfigure?.apply(this, arguments);
         };
     },

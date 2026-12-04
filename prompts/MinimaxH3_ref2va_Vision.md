@@ -1,5 +1,6 @@
 ---
-title: MinimaxH3 ref2va Vision
+title: MiniMax H3 Ref2VA Vision
+previous_title: "MinimaxH3 ref2va Vision"
 labels: minimax
 ---
 

@@ -1,5 +1,6 @@
 ---
-title: Ideogram Architect v4
+title: Ideogram 4 Architect
+previous_title: "Ideogram Architect v4"
 ---
 
 Convert the inputs into ONE valid Ideogram 4 JSON caption. Output raw JSON only — one minified line, no markdown, no commentary, nothing before or after.

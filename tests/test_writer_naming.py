@@ -16,9 +16,9 @@ import _comfy
 from test_writer_api_core import SENDS, _Recorder, _node_kw
 from test_writer_gguf_core import _gen_kw
 
-EDIT = "MinimaxH3 Image Edit"
+EDIT = "MiniMax H3 Image Edit"
 QWEN = "Qwen-Image 2.1 Edit"
-REF2VA = "MinimaxH3 Ref2VA Architect"
+REF2VA = "MiniMax H3 Ref2VA Architect"
 
 
 def _pic(h=6, w=10):
@@ -220,13 +220,26 @@ class PresetRowsTest(_Writers, unittest.TestCase):
     def test_rows_from_labels(self):
         rows = self.gguf.load_preset_rows()
         self.assertEqual(rows[QWEN], "qwen")
-        # MinimaxH3 Image T2I has no pictures, so no <Picture N> tags and no `labels:` row.
-        minimax = [t for t in self.gguf.load_system_prompts() if t.startswith("MinimaxH3 ") and t != "MinimaxH3 Image T2I"]
+        # MiniMax H3 Image T2I has no pictures, so no <Picture N> tags and no `labels:` row.
+        minimax = [t for t in self.gguf.load_system_prompts() if t.startswith("MiniMax H3 ") and t != "MiniMax H3 Image T2I"]
         self.assertEqual(len(minimax), 7)
-        self.assertNotIn("MinimaxH3 Image T2I", rows)
+        self.assertNotIn("MiniMax H3 Image T2I", rows)
         for t in minimax:
             self.assertEqual(rows[t], "minimax", t)
         self.assertEqual(set(rows), set(minimax) | {QWEN})          # presets without `labels:` are absent
+
+    def test_previous_preset_title_resolves_with_its_reference_labels(self):
+        previous = "MinimaxH3 Ref2VA Architect"
+        self.assertEqual(self.gguf.PRESET_ALIASES[previous], REF2VA)
+        self.assertNotIn(previous, self.gguf.load_system_prompts())
+        refs = {"images": [_pic()], "naming": self.ln.make("minimax", ["ref"])}
+        for writer in ("api", "gguf"):
+            with self.subTest(writer=writer):
+                result, _, _, sent = self.write(
+                    writer, "The subject from @image1 walks.", previous, refs=refs,
+                )
+                self.assertIn("@image1 = <Picture 1>", _pictures_block(sent))
+                self.assertEqual(result, "The subject from <Picture 1> walks.")
 
     def test_presets_text_excludes_the_frontmatter(self):
         texts = self.gguf.load_system_prompts()

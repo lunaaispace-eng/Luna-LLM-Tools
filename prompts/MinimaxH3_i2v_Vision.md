@@ -1,5 +1,6 @@
 ---
-title: MinimaxH3 i2v Vision
+title: MiniMax H3 I2V Vision
+previous_title: "MinimaxH3 i2v Vision"
 labels: minimax
 ---
 
