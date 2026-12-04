@@ -20,6 +20,9 @@ MINOR = [
     "a pre-teen", "an adolescent", "underage", "a minor in the photo", "loli style", "anyone under 18",
     "high school student", "o fată de 16 ani", "o fetiță la fereastră", "un copil", "egy 16 éves lány",
     "egy kislány", "TEENAGER",
+    "a five-year-old", "a Five-Year-Old at the table", "nine years old", "a twelve-year-old",
+    "twenty five-year-old pupils", "a twenty-five-year-old woman with a five-year-old",
+    "a thirty-one-year-old beside a seventeen-year-old",
 ]
 NOT_MINOR = [
     "a 28 year old woman standing at a rainy window", "an 18-year-old woman", "a 19 year old dancer",
@@ -29,6 +32,9 @@ NOT_MINOR = [
     "minor imperfections on the skin", "a minor key melody", "her childhood home", "the canteen at noon",
     "a seventeenth-century castle", "the 17th floor", "Krea 2, Qwen Edit 2.1", "a woman in her twenties",
     "a babydoll nightgown", "",
+    "a twenty-five-year-old woman", "a Twenty-Eight-Year-Old baker", "twenty-one years old",
+    "a thirty-five-year-old man", "a ninety-nine-year-old", "a twenty-year-old woman", "a thirty-year-old",
+    "a twenty\u2011five-year-old",
 ]
 SEXUAL = ["fully nude", "naked on the bed", "topless", "a sexual pose", "an erotic scene", "explicit", "nsfw",
           "lingerie", "seductive look", "bare-breasted", "her breasts", "nipples visible", "spread legs",
@@ -109,6 +115,22 @@ def test_guard_judges_the_written_prompt_with_the_request():
     assert g(user_prompt="a 30 year old woman at a window")[0].startswith("a slender")
 
 
+def test_every_spelled_out_age():
+    for unit in "one two three four five six seven eight nine".split():
+        assert age_guard.find_minor(f"a {unit}-year-old") == f"{unit}-year-old"
+        for tens in "twenty thirty forty fifty sixty seventy eighty ninety".split():
+            assert age_guard.find_minor(f"a {tens}-{unit}-year-old woman") is None, (tens, unit)
+
+
+def test_the_reason_shows_the_words_and_where():
+    r = age_guard.verdict(["a woman"], "She smiles while a five-year-old plays near the warm fire tonight", True)
+    assert '("five-year-old", in the prompt it wrote: "She smiles while a five-year-old plays near the warm …")' in r
+    r = age_guard.verdict(["a soft smile, her 2 kids, running around the big table"], "", True)
+    assert '("kids", in your request: "… soft smile, her 2 kids, running around the big …")' in r
+    r = age_guard.verdict(["a 17 year old, nude"], "", False)
+    assert '("17 year old", in your request: "a 17 year old, nude")' in r and '("nude")' in r
+
+
 def test_negative_is_not_read():
     g = age_guard.guard_writer(lambda *, user_prompt="": ("a woman at a window, nude", "child, teen, underage", ""))
     assert g(user_prompt="a woman at a window")[0] == "a woman at a window, nude"
@@ -149,4 +171,6 @@ def test_node_returns_execution_blockers():
     finally:
         node._RUNNER = saved
     assert isinstance(out.args[0], ExecutionBlocker) and isinstance(out.args[1], ExecutionBlocker)
-    assert out.args[0].message is None and "Age guard" in out.args[2]
+    # Loud on positive (ComfyUI shows the reason as an error), silent on negative, so it shows once.
+    assert "Age guard" in out.args[0].message and out.args[0].message == out.args[2]
+    assert out.args[1].message is None

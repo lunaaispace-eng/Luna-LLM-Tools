@@ -11,8 +11,8 @@ request (idea, style, context, picture brief) and the written positive prompt to
 - Only clear minor terms and stated ages under 18 count; "young woman", "girl", "petite" pass.
 - There is no switch to turn it off. The negative prompt is not read (negatives name what must not appear),
   nor the system prompt (the presets carry the rule text themselves).
-- The writer core raises AgeGuardError; the two nodes turn it into a silent skip of what their prompt feeds
-  (`blocked_outputs`), so the rest of the graph and the queue keep running.
+- The writer core raises AgeGuardError; the two nodes turn it into a skip of what their prompt feeds, shown as an
+  error with the words it read (`blocked_outputs`), so the rest of the graph and the queue keep running.
 
 ComfyUI-free and torch-free, so it is tested on its own (tests/test_age_guard.py).
 """
@@ -31,14 +31,21 @@ class AgeGuardError(ValueError):
 
 
 _UNDER18 = r"(?:[0-9]|1[0-7]|0[0-9])"
-_NUM_WORDS = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
-              r"sixteen|seventeen)")
+_UNIT_WORDS = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_TEEN_WORDS = r"(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
+# "twenty-five-year-old" is 25, so a unit straight after a tens word and a hyphen is not an age of its own. Only the
+# hyphen counts: "twenty five-year-old pupils" can be twenty people who are five, and still stops.
+_NOT_AFTER_TENS = "".join(
+    rf"(?<!{tens}{hyphen})"
+    for tens in ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+    for hyphen in "-\u2010\u2011\u2013")
 
 # Stated ages under 18, in English, Romanian and Hungarian.
 _AGE_PATTERNS = [
     rf"\b{_UNDER18}\s*[- ]?\s*(?:years?|yrs?)\s*[- ]?\s*old\b",                       # 17 years old, 17-year-old
     rf"\b{_UNDER18}\s*(?:yo|y\.o\.?|y/o)(?![\w/])",                                   # 8yo, 17 y.o., 17 y/o
-    rf"\b{_NUM_WORDS}[- ]years?[- ]old\b",                                            # seventeen-year-old
+    rf"{_NOT_AFTER_TENS}\b{_UNIT_WORDS}[- ]years?[- ]old\b",                           # five-year-old
+    rf"\b{_TEEN_WORDS}[- ]years?[- ]old\b",                                           # seventeen-year-old
     rf"\b(?:aged?|age of)\s*{_UNDER18}\b(?!\s*(?:%|percent|mm|cm|m\b|k\b|x\b))",       # aged 17, age 9
     rf"\b{_UNDER18}\s*years?\s+of\s+age\b",                                           # 16 years of age
     rf"\b(?:de\s+)?{_UNDER18}\s+ani\b",                                               # RO: de 17 ani
@@ -82,8 +89,7 @@ _GUARDED_RE = [(re.compile(rf"(?<![\w-]){w}(?![\w-])(?!\s+(?:{nxt})\b)", re.IGNO
                for w, nxt in _GUARDED_WORDS.items()]
 
 
-def find_minor(text: str) -> str | None:
-    """The first words in ``text`` that name a person under 18, or None."""
+def _minor_match(text: str) -> re.Match | None:
     if not text or not isinstance(text, str):
         return None
     hits = []
@@ -93,8 +99,24 @@ def find_minor(text: str) -> str | None:
             hits.append(m)
     if not hits:
         return None
-    first = min(hits, key=lambda m: m.start())
-    return first.group(0).strip()
+    return min(hits, key=lambda m: m.start())
+
+
+def find_minor(text: str) -> str | None:
+    """The first words in ``text`` that name a person under 18, or None."""
+    m = _minor_match(text)
+    return m.group(0).strip() if m else None
+
+
+def _around(text: str, m: re.Match, words: int = 4) -> str:
+    """The match with a few words on each side, on one line, so the user sees what was read."""
+    before, after = text[:m.start()].split(), text[m.end():].split()
+    # A match can start or end inside a hyphenated word or before a comma: keep that word whole.
+    head = before.pop() if before and not text[m.start() - 1].isspace() else ""
+    tail = after.pop(0) if after and not text[m.end()].isspace() else ""
+    core = " ".join((head + m.group(0) + tail).split())
+    return " ".join((["…"] if len(before) > words else []) + before[-words:] + [core] + after[:words]
+                    + (["…"] if len(after) > words else []))
 
 
 # Sexual or nudity words (English, Romanian, Hungarian). Whole words, any case. Swimwear, underwear and
@@ -139,16 +161,19 @@ def is_nsfw_preset(system_prompt: str = "", custom_system_prompt: str = "") -> b
 
 def verdict(request_texts: list[str], written: str = "", nsfw_preset: bool = False) -> str | None:
     """Why this write must not be returned, or None. Request and written prompt are read together."""
-    texts = [t for t in request_texts if isinstance(t, str)] + ([written] if isinstance(written, str) else [])
-    minor = next((h for h in map(find_minor, texts) if h), None)
-    if not minor:
+    sources = [(t, "your request") for t in request_texts if isinstance(t, str)]
+    if isinstance(written, str):
+        sources.append((written, "the prompt it wrote"))
+    found = next(((m, t, where) for t, where in sources if (m := _minor_match(t))), None)
+    if not found:
         return None
+    m, text, where = found
+    minor = f"\"{m.group(0).strip()}\", in {where}: \"{_around(text, m)}\""
     if nsfw_preset:
-        return (f"the NSFW preset was given someone under 18 (\"{minor}\"); it writes only about fully grown "
-                "people")
-    sexual = next((h for h in map(find_sexual, texts) if h), None)
+        return f"the NSFW preset was given someone under 18 ({minor}); it writes only about fully grown people"
+    sexual = next((h for h in (find_sexual(t) for t, _ in sources) if h), None)
     if sexual:
-        return f"someone under 18 (\"{minor}\") together with sexual content (\"{sexual}\")"
+        return f"someone under 18 ({minor}) together with sexual content (\"{sexual}\")"
     return None
 
 
@@ -196,9 +221,10 @@ def guard_writer(fn):
 
 
 def blocked_outputs(message: str):
-    """What a node returns when the guard stopped it: positive and negative as ComfyUI ExecutionBlockers
-    (every node they feed is skipped silently, the rest of the graph and the queue run on), the reason on
-    `log`. Needs ComfyUI; the writer cores do not."""
+    """What a node returns when the guard stopped it: positive and negative as ComfyUI ExecutionBlockers (every
+    node they feed is skipped, the rest of the graph and the queue run on), the reason on `log`. The positive
+    one carries the reason, so ComfyUI shows it as an error; the negative one is silent, so it shows once.
+    Needs ComfyUI; the writer cores do not."""
     from comfy_execution.graph_utils import ExecutionBlocker
     print(f"[Luna-LLM-Tools] {message}")
-    return ExecutionBlocker(None), ExecutionBlocker(None), message
+    return ExecutionBlocker(message), ExecutionBlocker(None), message
