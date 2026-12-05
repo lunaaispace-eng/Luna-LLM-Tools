@@ -1,0 +1,28 @@
+[project]
+name = "luna-llm-tools"
+description = "Luna LLM and API nodes for ComfyUI: local and API prompt writing, style library, captioning, GPT Image, Gemini and Grok image/video."
+version = "1.0.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# The same list as requirements.txt.
+dependencies = [
+    "Pillow",
+    "numpy",
+    "PyYAML",
+    "google-genai",
+    "anthropic",
+    "soundfile",
+    "torchaudio",
+]
+classifiers = [
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/lunaaispace-eng/Luna-LLM-Tools"
+Documentation = "https://github.com/lunaaispace-eng/Luna-LLM-Tools#readme"
+"Bug Tracker" = "https://github.com/lunaaispace-eng/Luna-LLM-Tools/issues"
+
+[tool.comfy]
+PublisherId = "lunaaispace"
+DisplayName = "Luna-LLM-Tools"

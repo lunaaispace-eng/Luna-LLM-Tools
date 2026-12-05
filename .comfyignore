@@ -1,0 +1,3 @@
+# Left out of the Registry package (gitignore syntax): the tests run on the developer machine only.
+tests/
+tools/test_*.py
