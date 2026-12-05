@@ -1018,11 +1018,19 @@ def _resolve_model_settings(name_lower: str, thinking: bool = False) -> dict | N
             "min_p": 0.05, "presence_penalty": 0.0, "repetition_penalty": 1.1,
         }
 
-    # Qwen 3.6 MoE "a3b" variant: YAML uses a lower temperature (0.6).
-    if "qwen" in n and "a3b" in n:
+    # Qwen 3.6 MoE "a3b" variant ("moe": LM Studio's architecture name, qwen35moe).
+    # Thinking: LM Studio's YAML, a lower temperature (0.6). Thinking off: the
+    # model card's instruct values (Qwen/Qwen3.6-35B-A3B, Best Practices,
+    # checked 2026-12-05), the same as the dense models below.
+    if "qwen" in n and ("a3b" in n or "moe" in n):
+        if thinking:
+            return {
+                "temperature": 0.6, "top_p": 0.95, "top_k": 20,
+                "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.05,
+            }
         return {
-            "temperature": 0.6, "top_p": 0.95, "top_k": 20,
-            "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.05,
+            "temperature": 0.7, "top_p": 0.8, "top_k": 20,
+            "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
         }
 
     # Qwen 3.0 / 3.5 / 3.6 (dense, text):

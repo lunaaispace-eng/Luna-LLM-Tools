@@ -365,16 +365,27 @@ function buildRow(node, [name, label, kind, chips], val, set, refreshers, api, a
         }
         r.appendChild(ch);
     } else if (kind === "combo") {
+        // api.choices(node, name), optional: [[label, value, isOn(current)?], ...] in place of the widget's
+        // values, asked on every refresh (the API node's LM Studio models with only off / on).
         r.classList.add("wide");
         const ch = document.createElement("div");
         ch.className = "llmp-ch";
-        for (const v of opt.values || []) {
-            const s = document.createElement("span");
-            s.textContent = v;
-            s.addEventListener("click", () => set(name, v));
-            ch.appendChild(s);
-            refreshers.push(() => s.classList.toggle("on", val(name) === v));
-        }
+        let drawn = "";
+        refreshers.push(() => {
+            const list = api.choices?.(node, name) || (opt.values || []).map((v) => [v, v]);
+            const key = JSON.stringify(list.map(([text, v]) => [text, v]));
+            if (key !== drawn) {
+                drawn = key;
+                ch.replaceChildren(...list.map(([text, v]) => {
+                    const s = document.createElement("span");
+                    s.textContent = text;
+                    s.addEventListener("click", () => set(name, v));
+                    return s;
+                }));
+            }
+            const cur = val(name);
+            list.forEach(([, v, isOn], i) => ch.children[i].classList.toggle("on", isOn ? isOn(cur) : cur === v));
+        });
         r.appendChild(ch);
     } else if (kind === "line") {
         // One-line text (the API node's server URL and stop sequences).

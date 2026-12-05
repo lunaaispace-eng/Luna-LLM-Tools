@@ -588,6 +588,15 @@ const PANEL_API = {
         if (name === "gemini_thinking_level" && /gemma/i.test(modelOf(n))) return false;
         return uses.includes(k);
     },
+    // An LM Studio model with only off / on thinking (every Qwen and Gemma there) shows those two, not effort
+    // depths it does not have: the sender turns low / medium / high / xhigh into "on" (llm_prompt_api_node.py).
+    choices(n, name) {
+        if (name !== "reasoning_effort" || kindOf(provOf(n)) !== "lmstudio") return undefined;
+        const opts = infoOf(n)?.lmstudio?.reasoning || [];
+        if (!opts.includes("off") || !opts.includes("on") || opts.some((o) => o !== "off" && o !== "on")) return undefined;
+        return [["off", "none", (v) => v === "none"],
+                ["on", "medium", (v) => ["low", "medium", "high", "xhigh"].includes(v)]];
+    },
     sectionNote(n, title, val) {
         const k = kindOf(provOf(n));
         if (title === "Sampling") {

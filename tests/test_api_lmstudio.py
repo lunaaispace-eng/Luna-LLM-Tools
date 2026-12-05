@@ -20,21 +20,24 @@ MODELS = [
 
 
 class FakeLMStudio:
-    def __init__(self, load_s=10.9):
+    def __init__(self, load_s=10.9, models=MODELS, answer="[POSITIVE]\nA\n[NEGATIVE]\nB"):
         self.calls = []
         self.load_s = load_s
+        self.models = models
+        self.answer = answer
 
     def __call__(self, base_url, path, api_key, body=None, timeout=5.0):
         self.calls.append((path, body))
         if path == "/api/v1/models":
-            return {"models": MODELS}
+            return {"models": self.models}
         if path == "/api/v1/chat":
             stats = {"input_tokens": 10, "total_output_tokens": 5, "tokens_per_second": 80.0}
             if self.load_s is not None and body["model"] != "busy":
                 stats["model_load_time_seconds"] = self.load_s
-            return {"model_instance_id": body["model"], "stats": stats,
-                    "output": [{"type": "reasoning", "content": "hmm"},
-                               {"type": "message", "content": "[POSITIVE]\nA\n[NEGATIVE]\nB"}]}
+            output = [{"type": "reasoning", "content": "hmm"}]
+            if self.answer:
+                output.append({"type": "message", "content": self.answer})
+            return {"model_instance_id": body["model"], "stats": stats, "output": output}
         if path == "/api/v1/models/unload":
             return {"instance_id": body["instance_id"]}
         raise AssertionError(path)
@@ -95,6 +98,43 @@ class LMStudioTest(unittest.TestCase):
         body = fake.chat()
         self.assertEqual((body["temperature"], body["top_p"], body["top_k"]), (1.0, 0.95, 64))
         self.assertEqual(body["repeat_penalty"], 1.0)
+
+    def test_auto_settings_finds_the_family_by_architecture(self):
+        # Keys that do not name the family (2026-12-05): LM Studio's architecture does.
+        reasoning = {"allowed_options": ["off", "on"], "default": "on"}
+        models = [{"type": "llm", "key": "melody1437-26b-a4b-v2.0", "architecture": "gemma4",
+                   "loaded_instances": [], "capabilities": {"reasoning": reasoning}},
+                  {"type": "llm", "key": "heretic-35b", "architecture": "qwen35moe",
+                   "loaded_instances": [], "capabilities": {"reasoning": reasoning}}]
+        fake, _, _ = self._write("melody1437-26b-a4b-v2.0", fake=FakeLMStudio(models=models), quality="fast")
+        body = fake.chat()
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"]), (1.0, 0.95, 64))
+        fake, _, _ = self._write("heretic-35b", fake=FakeLMStudio(models=models), quality="fast")
+        body = fake.chat()
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"]), (0.7, 0.8, 20))
+
+    def test_qwen_a3b_sampling_follows_thinking(self):
+        models = [{"type": "llm", "key": "qwen3.6-35b-a3b-uncensored", "architecture": "qwen35moe",
+                   "loaded_instances": [],
+                   "capabilities": {"reasoning": {"allowed_options": ["off", "on"], "default": "on"}}}]
+        fake, _, _ = self._write("qwen3.6-35b-a3b-uncensored", fake=FakeLMStudio(models=models), quality="fast")
+        body = fake.chat()
+        self.assertEqual(body["reasoning"], "off")
+        # Qwen's instruct values (model card, 2026-12-05); presence_penalty is not sent to LM Studio.
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["min_p"], body["repeat_penalty"]),
+                         (0.7, 0.8, 20, 0.0, 1.0))
+        fake, _, _ = self._write("qwen3.6-35b-a3b-uncensored", fake=FakeLMStudio(models=models), quality="normal")
+        body = fake.chat()
+        self.assertEqual(body["reasoning"], "on")
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["repeat_penalty"]),
+                         (0.6, 0.95, 20, 1.05))
+
+    def test_no_answer_is_an_error_and_the_model_still_unloads(self):
+        # 2026-12-05: thinking filled the 8k context, the answer was empty and the sampler ran without a prompt.
+        fake = FakeLMStudio(answer="")
+        with self.assertRaisesRegex(RuntimeError, "LM Studio returned no prompt.*Use Fast"):
+            self._write("melody", fake=fake, quality="normal")
+        self.assertEqual(fake.unloaded(), ["melody"])
 
     def test_server_down_message(self):
         def down(base_url, path, api_key, body=None, timeout=5.0):

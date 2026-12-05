@@ -104,6 +104,19 @@ class ApiQualityTest(unittest.TestCase):
         self.assertNotIn("reasoning", ui["llm_stats"][0])
         self.assertEqual(calls[0]["reasoning_effort"], "high")
 
+    def test_node_stops_on_an_empty_prompt(self):
+        with mock.patch.multiple(self.mod, _send_chat_completion=lambda *a, **k: "",
+                                 _resolve_api_key=lambda *a, **k: "k"), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(RuntimeError, "OpenAI returned no prompt"):
+            self.mod.LLMPromptAPINode.execute(
+                provider="OpenAI", model_name="gpt-6-luna", server_url="", model_filter="all",
+                system_prompt="None", custom_system_prompt="", user_prompt="x", output_format="text",
+                split_output=True, max_tokens=4096, temperature=0.7, top_p=0.9, top_k=0,
+                presence_penalty=0.0, frequency_penalty=0.0, seed=0, stop_sequences="",
+                gemini_thinking_budget=0, gemini_thinking_level="None", enable_caching=False,
+                disable_thinking=True, timeout_seconds=120, quality="fast")
+
     def test_missing_quality_runs_as_custom(self):
         import inspect
         sig = inspect.signature(self.mod.LLMPromptAPINode.execute)

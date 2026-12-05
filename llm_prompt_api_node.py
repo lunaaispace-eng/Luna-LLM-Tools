@@ -816,6 +816,13 @@ def _lmstudio_models(base_url: str, api_key: str | None = None, wake: bool = Fal
     return models
 
 
+def _lmstudio_arch(base_url: str, api_key: str | None, model: str) -> str:
+    """LM Studio's architecture name for a model key (gemma4, qwen35, qwen35moe), lower case; "" when the server
+    does not answer or does not list the model."""
+    info = next((m for m in _lmstudio_models(base_url, api_key) if m.get("key") == model), None)
+    return str((info or {}).get("architecture") or "").lower()
+
+
 def _apply_model_pattern(provider: str, models: list[str]) -> list[str]:
     """Keep only the models a provider's `model_pattern` admits.
 
@@ -2783,6 +2790,14 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
               tok_s=round(st.get("tokens_per_second") or 0, 1) or None,
               load_s=round(load_s, 1) if load_s is not None else None,
               model_state=state, level=body.get("reasoning"), reasoning=thoughts.strip())
+    if not answer.strip():
+        ctx = body.get("context_length") or "the loaded model's"
+        raise RuntimeError(
+            f"LM Studio returned no prompt: {instance} wrote {st.get('total_output_tokens')} tokens "
+            f"({st.get('reasoning_output_tokens') or 0} of them thinking) after {st.get('input_tokens')} tokens "
+            f"in, and stopped before the answer. Thinking ran into the context ({ctx}) or the max answer "
+            f"length ({body['max_output_tokens']}). Use Fast (thinking off), or raise Context and Max answer "
+            f"length in the settings.")
     return answer.strip()
 
 
@@ -2984,7 +2999,13 @@ def write_prompt_api(
     if auto_settings:
         thinking_on = (cfg.get("native_protocol") == "lmstudio" and level is not None
                        and (quality or "").lower() != "fast")
-        resolved = _resolve_model_settings((model_name or "").lower(), thinking=thinking_on)
+        family = (model_name or "").lower()
+        if cfg.get("native_protocol") == "lmstudio":
+            # LM Studio's architecture name finds the family of a fine-tune whose
+            # key does not name it (melody1437-26b-a4b is gemma4).
+            family += " " + _lmstudio_arch(_resolve_base_url(provider, server_url),
+                                           _resolve_api_key(provider), model_name)
+        resolved = _resolve_model_settings(family, thinking=thinking_on)
         if resolved:
             temperature = resolved["temperature"]
             top_p = resolved["top_p"]
@@ -3634,6 +3655,10 @@ class LLMPromptAPINode(io.ComfyNode):
         except age_guard.AgeGuardError as exc:
             # Skip only what this prompt feeds; the rest of the graph and the queue run on.
             return io.NodeOutput(*age_guard.blocked_outputs(str(exc)))
+        if not positive.strip():
+            # An empty prompt must not reach the sampler: it renders a picture without the brief.
+            raise RuntimeError(f"{provider} returned no prompt ({model_name}). Nothing was passed on; "
+                               f"see the console for the run.")
         # Sampled frames and refs pictures are this node's work, so their log lines are
         # added here, ahead of the validation report, as before.
         head = [line for line in (pictures_log, refs_media_log, sampled_log) if line]
