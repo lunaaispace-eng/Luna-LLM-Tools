@@ -236,7 +236,7 @@ class AnthropicProviderTest(unittest.TestCase):
                                  _send_chat_completion=mock.Mock(side_effect=AssertionError("not chat completions"))), \
                 self.quiet():
             pos, neg, _ = self.mod.write_prompt_api(provider=A, model_name="claude-sonnet-5-5", user_prompt="x",
-                                                    quality="quality", enable_caching=True,
+                                                    custom_system_prompt="sys [NEGATIVE]", quality="quality", enable_caching=True,
                                                     images_b64=["IMG"], stop_sequences="END, STOP")
         self.assertEqual((pos, neg), ("A", "B"))
         self.assertEqual(len(calls), 1)

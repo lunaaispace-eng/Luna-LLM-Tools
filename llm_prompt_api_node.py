@@ -56,7 +56,7 @@ from .llm_prompt_node import (
 )
 from . import age_guard
 from .output_cleaner import (OutputCleanConfig, clean_model_output, normalize_prompt_separator, split_positive_negative,
-                             negative_dropped, NEGATIVE_DROPPED_NOTE)
+                             negative_dropped, NEGATIVE_DROPPED_NOTE, NEGATIVE_UNASKED_NOTE, asks_for_negative)
 from .h3_validate import validate_h3, format_log
 from .gemini_video import gemini_video_part
 from comfy_api.latest import io
@@ -3054,18 +3054,17 @@ def write_prompt_api(
         sys_prompt = prompts.get(_canonical_preset_title(system_prompt), "")
     else:
         sys_prompt = ""
+    # A negative only where the system prompt asks for one (asks_for_negative), read before the tails below add
+    # their own [NEGATIVE] marker.
+    do_split = bool(split_output) and asks_for_negative(sys_prompt)
 
     # Grok: use json_schema with strict=true to guarantee positive/negative
     # split — text format instructions are unreliable with Grok.
     # Detected here (before tails are appended) so we can choose the right tail.
     grok_pair_schema: dict | None = None
-    if (
-        provider == "Grok (xAI)"
-        and output_format == "text"
-        and sys_prompt
-        and "|" in sys_prompt
-        and "negative" in sys_prompt.lower()
-    ):
+    # Only for a system prompt that asks for a negative, with split on (do_split): "|" plus the word "negative"
+    # also matched MinimaxH3 Image T2I, which says "no negative prompt", and Grok then wrote one (2026-12-05).
+    if provider == "Grok (xAI)" and output_format == "text" and do_split:
         grok_pair_schema = {
             "type": "json_schema",
             "json_schema": {
@@ -3117,7 +3116,7 @@ def write_prompt_api(
             # Authoritative positive/negative delimiter contract (identical to
             # the GGUF node). Labelled markers survive where a bare '|' gets
             # dropped; the shared parser strips them so outputs stay clean.
-            if split_output:
+            if do_split:
                 sys_prompt += (
                     "\n\nIf your instructions produce a NEGATIVE prompt, format your entire "
                     "answer EXACTLY like this, each marker on its own line:\n"
@@ -3289,11 +3288,11 @@ def write_prompt_api(
 
     # Split 'positive|negative' into the two outputs (or full text on
     # positive + empty negative when split_output is off / no pipe).
-    positive, negative = split_positive_negative(cleaned, split_output)
+    positive, negative = split_positive_negative(cleaned, do_split)
 
     log = ""
-    if negative_dropped(cleaned, split_output):
-        log = NEGATIVE_DROPPED_NOTE
+    if negative_dropped(cleaned, do_split):
+        log = NEGATIVE_UNASKED_NOTE if split_output else NEGATIVE_DROPPED_NOTE
         print(f"[Luna-LLMPromptAPI] {log}")
     if validate == "h3":
         positive, findings = validate_h3(positive, frames or None)
@@ -3382,7 +3381,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Combo.Input("output_format", options=["text", "json", "list"], default="text",
                                tooltip="text = plain prompt paragraph. json = forced JSON output. list = numbered multi-scene list (for LTX video tracks)."),
                 io.Boolean.Input("split_output", default=True,
-                                 tooltip="ON splits a 'positive | negative' result into the two outputs. OFF = full text on positive, negative empty. Uses the same bulletproof marker contract as the GGUF node."),
+                                 tooltip="ON puts the negative on the negative output, but only with a preset that writes one (Prompt Architect (Negative), MOSS, SDXL, Pony, Illustrious). Any other preset gives an empty negative either way."),
                 io.Int.Input("max_tokens", default=4096, min=64, max=32000,
                              tooltip="Ceiling on the reply length, not a target — the model stops when it is done. Rough sizes: an H3 prompt at 350-500 words is ~800-1200 tokens; a Vision Reader block is ~150 per image. 4096 covers both with room to spare. Raise it only for long multi-scene lists. Too LOW is the dangerous direction — the reply is cut off mid-sentence. Anthropic: thinking tokens count against the limit, so the node adds room for them by effort (8k at low up to 48k at xhigh); only tokens produced are billed."),
                 io.Int.Input("seed", default=0, min=0, max=2**32 - 1,

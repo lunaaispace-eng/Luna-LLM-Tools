@@ -146,9 +146,10 @@ class WriterNamingTest(_Writers, unittest.TestCase):
         refs = {"images": [_pic(), _pic(8, 12)], "brief": "Image 1 (edit base, 10x6). Image 2 (8x12)."}
         for w in self.WRITERS:
             with self.subTest(writer=w):
-                pos, neg, log, text = self.write(w, "[POSITIVE]\nA fox\n[NEGATIVE]\nblur", EDIT, refs=refs)
+                # The Edit preset writes no negative, so its answer carries none (2026-12-05).
+                pos, neg, log, text = self.write(w, "A fox", EDIT, refs=refs)
                 self.assertEqual(_pictures_block(text), "Image 1 (edit base, 10x6). Image 2 (8x12).")
-                self.assertEqual((pos, neg, log), ("A fox", "blur", "Pictures: 2 from refs."))
+                self.assertEqual((pos, neg, log), ("A fox", "", "Pictures: 2 from refs."))
 
     def test_d_naming_present_rerenders_the_line(self):
         refs = {"images": [_pic()], "naming": self.ln.make("minimax", ["ref"]), "brief": "Image 1 (ref, 10x6)."}
@@ -183,7 +184,9 @@ class WriterNamingTest(_Writers, unittest.TestCase):
 
     def test_negative_is_replaced_too(self):
         for w in self.WRITERS:
-            with self.subTest(writer=w):
+            # The Edit preset writes no negative; here the system prompt is taken to ask for one.
+            with self.subTest(writer=w), mock.patch.object(self.api, "asks_for_negative", lambda s: True), \
+                    mock.patch.object(self.gguf, "asks_for_negative", lambda s: True):
                 pos, neg, _, _ = self.write(w, "[POSITIVE]\n@image2 stands\n[NEGATIVE]\n@image1 blurred", EDIT,
                                           refs=self._edit_refs(), split_output=True)
                 self.assertEqual((pos, neg), ("<Picture 1> stands", "<Picture 2> blurred"))
@@ -269,12 +272,13 @@ class StudioContractTest(unittest.TestCase):
         patches["_resolve_api_key"] = lambda *a, **k: "k"
         with mock.patch.multiple(self.api, **patches), contextlib.redirect_stdout(io.StringIO()):
             out = self.wapi.write_api(provider="OpenAI", model_name="gpt-5.6-luna", system_prompt="None",
-                                      custom_system_prompt="You write image prompts.", user_prompt="swap @image1",
-                                      split_output=True, asset_brief="Image 1 (8x8)")
+                                      custom_system_prompt="You write image prompts, then [NEGATIVE] and a negative.",
+                                      user_prompt="swap @image1", split_output=True, asset_brief="Image 1 (8x8)")
         self.assertEqual(out, ("Swap @image1", "blur", ""))
         msgs = rec.messages()
         self.assertEqual(msgs[-1]["content"], "PICTURES:\nImage 1 (8x8)\n\nUSER REQUEST:\nswap @image1")
-        self.assertTrue(msgs[0]["content"].startswith("You write image prompts.\n\nReturn only"))
+        self.assertTrue(msgs[0]["content"].startswith(
+            "You write image prompts, then [NEGATIVE] and a negative.\n\nReturn only"))
 
     def test_write_gguf_sends_and_returns_the_at_name_as_is(self):
         from PIL import Image
@@ -292,6 +296,7 @@ class StudioContractTest(unittest.TestCase):
             out = self.wapi.write_gguf(model="m.gguf", request="swap @image1", context="",
                                        images=[("Image 1: canvas", Image.new("RGB", (8, 8)))], width=0,
                                        height=0, split_output=True, thinking=False,
+                                       preset_text="You write image prompts, then [NEGATIVE] and a negative.",
                                        overrides={"keep_model_loaded": True})
         self.assertEqual(out, ("Swap @image1", "blur", ""))
         self.assertEqual(seen["user_prompt"], "USER PROMPT:\nswap @image1")

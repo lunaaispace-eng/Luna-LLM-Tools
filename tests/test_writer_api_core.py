@@ -16,7 +16,7 @@ from unittest import mock
 import _comfy
 
 REPLY = "[POSITIVE]\nA\n[NEGATIVE]\nB"
-SYS = "You write image prompts."
+SYS = "You write image prompts: the positive, then [NEGATIVE] and a negative."
 SENDS = ("_send_chat_completion", "_send_gemini_native", "_send_claude_cli",
          "_send_codex_cli", "_send_grok_cli")
 
@@ -26,7 +26,8 @@ EXPECTED_MESSAGES = [
     {
         "role": "system",
         "content": (
-            "You write image prompts.\n\nReturn only the final prompt text. No preface, no "
+            "You write image prompts: the positive, then [NEGATIVE] and a negative.\n\n"
+            "Return only the final prompt text. No preface, no "
             "explanations, no JSON, no markdown fences.\n\nIf your instructions produce a NEGATIVE "
             "prompt, format your entire answer EXACTLY like this, each marker on its own line:\n"
             "[POSITIVE]\n<the full positive prompt>\n[NEGATIVE]\n<the full negative prompt>\n"
@@ -180,6 +181,22 @@ class WriterApiCoreTest(unittest.TestCase):
         self.assertEqual(out.args[1], "")
         self.assertIn("A", out.args[0])
 
+    def test_split_on_with_a_preset_that_asks_for_no_negative(self):
+        # 2026-12-05: the [NEGATIVE] format made the normal Prompt Architect write its faults as negations.
+        out, rec = self._execute(custom_system_prompt="You write image prompts.")
+        system = rec.messages()[0]["content"]
+        self.assertNotIn("[NEGATIVE]", system)
+        self.assertEqual(out.args[:2], ("A", ""))
+        self.assertIn("asks for no negative prompt", out.args[2])
+
+    def test_presets_that_write_a_negative(self):
+        asks_for_negative = self.mod.asks_for_negative
+        presets = self.mod.load_system_prompts()
+        writers = sorted(t for t, text in presets.items() if asks_for_negative(text))
+        self.assertEqual(writers, sorted(["Prompt Architect (Negative)", "MOSS Image Architect", "SDXL",
+                                          "Pony Diffusion V6", "Illustrious XL"]))
+        self.assertFalse(asks_for_negative(presets["Prompt Architect"]))
+
     def test_canvas_fallback_uses_image_dims(self):
         canvas = self.mod._build_canvas_profile(8, 8)
         self.assertTrue(canvas)
@@ -212,8 +229,9 @@ class WriterApiCoreTest(unittest.TestCase):
                  ("Grok (xAI)", "", "https://api.x.ai/v1"))
         for provider, url, base in cases:
             with self.subTest(provider=provider):
+                # split off: the call's shape only (Grok's paired JSON is test_grok_pair_schema).
                 _, rec = self._execute(provider=provider, server_url=url, model_name="m-1",
-                                       stop_sequences="END, ---", seed=7, auto_settings=False)
+                                       stop_sequences="END, ---", seed=7, auto_settings=False, split_output=False)
                 name, args, kw = rec.one()
                 self.assertEqual(name, "_send_chat_completion")
                 self.assertEqual(args, ())
@@ -229,11 +247,20 @@ class WriterApiCoreTest(unittest.TestCase):
     def test_grok_pair_schema(self):
         reply = json.dumps({"positive": "P", "negative": "N"})
         out, rec = self._execute(reply=reply, provider="Grok (xAI)", model_name="grok-4.7",
-                                 custom_system_prompt="Write positive | negative prompts.")
+                                 custom_system_prompt="Write the positive prompt, then [NEGATIVE] and the negative.")
         kw = rec.one()[2]
         self.assertEqual(kw["response_format_override"]["json_schema"]["name"], "prompt_pair")
         self.assertIn('"positive" field', kw["messages"][0]["content"])
         self.assertEqual(out.args, ("P", "N", ""))
+
+    def test_grok_no_pair_schema_without_a_negative(self):
+        # "|" and the word "negative" no longer force a negative: MinimaxH3 Image T2I says "no negative prompt".
+        out, rec = self._execute(reply="P", provider="Grok (xAI)", model_name="grok-4.7",
+                                 custom_system_prompt="Write one prompt | no negative prompt.")
+        kw = rec.one()[2]
+        self.assertIsNone(kw["response_format_override"])
+        self.assertNotIn("[NEGATIVE]", kw["messages"][0]["content"])
+        self.assertEqual(out.args[:2], ("P", ""))
 
     def test_gemini_native_call(self):
         _, rec = self._execute(provider="Gemini", model_name="gemini-3.6-flash",

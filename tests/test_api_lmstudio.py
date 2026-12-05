@@ -60,7 +60,7 @@ class LMStudioTest(unittest.TestCase):
              mock.patch.object(self.mod, "_check_load", return_value={}), \
              contextlib.redirect_stdout(io.StringIO()):
             pos, neg, log = self.mod.write_prompt_api(provider="LM Studio", model_name=model,
-                                                      user_prompt="x", custom_system_prompt="sys", **kw)
+                                                      user_prompt="x", custom_system_prompt="sys [NEGATIVE]", **kw)
         return fake, pos, neg
 
     def test_loads_with_context_and_unloads_what_it_loaded(self):
@@ -200,7 +200,7 @@ class LMStudioWakeTest(unittest.TestCase):
 
     def test_run_starts_a_stopped_server(self):
         pos, neg, _ = self.mod.write_prompt_api(provider="LM Studio", model_name="melody", user_prompt="x",
-                                                custom_system_prompt="sys")
+                                                custom_system_prompt="sys [NEGATIVE]")
         self.assertEqual((pos, neg), ("A", "B"))
         self.assertEqual(len(self.started), 1)
 

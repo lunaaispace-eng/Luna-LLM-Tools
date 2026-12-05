@@ -52,7 +52,7 @@ from . import age_guard
 from . import luna_naming
 from .output_cleaner import (
     OutputCleanConfig, clean_model_output, normalize_prompt_separator, split_positive_negative, strip_code_fence_lines,
-    negative_dropped, NEGATIVE_DROPPED_NOTE,
+    negative_dropped, NEGATIVE_DROPPED_NOTE, NEGATIVE_UNASKED_NOTE, asks_for_negative,
 )
 from .h3_validate import validate_h3, format_log
 
@@ -2491,6 +2491,9 @@ class _LLMRunner:
                 "Generate a detailed, vivid prompt based on the user's input. "
                 "Output only the final prompt text."
             )
+        # A negative only where the system prompt asks for one (asks_for_negative), read before the format
+        # instruction below adds its own [NEGATIVE] marker.
+        do_split = bool(split_output) and asks_for_negative(sys_prompt)
 
         # Append output format instruction
         if output_format == "json":
@@ -2515,7 +2518,7 @@ class _LLMRunner:
             # it overrides any pipe instruction a preset may carry. Labelled
             # markers survive far better than a bare '|'; the parser strips them
             # so no '[POSITIVE]'/'[NEGATIVE]' text ever reaches the outputs.
-            if split_output:
+            if do_split:
                 sys_prompt += (
                     "\n\nIf your instructions produce a NEGATIVE prompt, format your entire "
                     "answer EXACTLY like this, each marker on its own line:\n"
@@ -2706,7 +2709,7 @@ class _LLMRunner:
 
             # Split 'positive|negative' into the two outputs (or full text on
             # positive + empty negative when split_output is off / no pipe).
-            positive, negative = split_positive_negative(result, split_output)
+            positive, negative = split_positive_negative(result, do_split)
 
             log = ""
             # How many pictures each input sent, when `refs` sent any (only when the
@@ -2717,9 +2720,10 @@ class _LLMRunner:
             if refs_media_log and self.chat_handler is not None:
                 log = f"{log}\n{refs_media_log}" if log else refs_media_log
                 print(f"[Luna-LLMPrompt] {refs_media_log}")
-            if negative_dropped(result, split_output):
-                log = f"{log}\n{NEGATIVE_DROPPED_NOTE}" if log else NEGATIVE_DROPPED_NOTE
-                print(f"[Luna-LLMPrompt] {NEGATIVE_DROPPED_NOTE}")
+            if negative_dropped(result, do_split):
+                note = NEGATIVE_UNASKED_NOTE if split_output else NEGATIVE_DROPPED_NOTE
+                log = f"{log}\n{note}" if log else note
+                print(f"[Luna-LLMPrompt] {note}")
             if validate == "h3":
                 positive, findings = validate_h3(positive, frames or None)
                 report = format_log(positive, frames or None, findings)
@@ -2808,8 +2812,9 @@ class LLMPromptNode(io.ComfyNode):
                                tooltip="text = one finished prompt (normal). json = structured data. "
                                        "list = numbered scenes for multi-shot video."),
                 io.Boolean.Input("split_output", default=False,
-                                 tooltip="ON splits a 'positive | negative' result into the two outputs. "
-                                         "Turn ON for SDXL; OFF (default) for Flux/Chroma/H3 (no negative)."),
+                                 tooltip="ON puts the negative on the negative output, but only with a preset that "
+                                         "writes one (Prompt Architect (Negative), MOSS, SDXL, Pony, Illustrious). "
+                                         "Any other preset gives an empty negative either way."),
                 io.Boolean.Input("auto_settings", default=True,
                                  tooltip="Recommended ON. Auto-applies the best sampling for your model family "
                                          "(Qwen / Gemma) and skips reasoning. OFF = control sampling yourself "

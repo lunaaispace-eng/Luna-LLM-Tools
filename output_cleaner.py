@@ -251,6 +251,17 @@ def strip_code_fence_lines(text: str) -> str:
 
 NEGATIVE_DROPPED_NOTE = ("split_output is off: the preset also wrote a negative prompt, which was dropped. "
                          "Turn split_output on to get it on the negative output.")
+NEGATIVE_UNASKED_NOTE = ("The system prompt asks for no negative prompt: the negative the model wrote anyway was "
+                         "dropped. Pick a preset that writes one (Prompt Architect (Negative), MOSS, SDXL, Pony, "
+                         "Illustrious) to get a negative.")
+
+
+def asks_for_negative(system_prompt: str) -> bool:
+    """True when the system prompt (a preset, or the user's own text) asks for a negative prompt: it shows the
+    [NEGATIVE] marker. Every preset that writes a negative does, and no other (2026-12-05). Only then does
+    split_output add the [POSITIVE] / [NEGATIVE] format and fill the negative output; with any other system prompt
+    that format made the model write the faults it avoids as a negative of negations."""
+    return "[NEGATIVE]" in (system_prompt or "").upper()
 
 
 def _negative_cut(text: str):

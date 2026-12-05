@@ -25,7 +25,8 @@ def _tensor(h=8, w=8, n=1):
 
 def _gen_kw(**over):
     kw = dict(model_name="test-model.gguf", system_prompt="None",
-              custom_system_prompt="You write image prompts.", user_prompt="a red fox in snow",
+              custom_system_prompt="You write image prompts: the positive, then [NEGATIVE] and a negative.",
+              user_prompt="a red fox in snow",
               output_format="text", split_output=True, max_tokens=512, temperature=0.7,
               top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0, device="cuda",
               auto_settings=False, disable_thinking=True, keep_model_loaded=True, seed=0)
