@@ -278,15 +278,11 @@ function toCustom(node) {
 
 function setProvider(node, p) {
     if (provOf(node) === p) return;
-    const before = modelOf(node);
-    setValue(node, "provider", p);   // its callback refreshes the model list (llm_prompt_api.js)
+    // Its callback refreshes the model list (llm_prompt_api.js); each model the list sets fires model_name's
+    // callback, which re-reads that model's card (refreshInfo).
+    setValue(node, "provider", p);
     renderFace(node);
     refreshPanel(node);
-    // The list arrives later and sets model_name without a callback: watch for it.
-    let n = 0;
-    const t = setInterval(() => {
-        if (modelOf(node) !== before || ++n > 20) { clearInterval(t); renderFace(node); refreshPanel(node); }
-    }, 200);
 }
 
 const _lastRuns = new Map();   // "workflow path|node id" -> { stats, reasoning }
@@ -392,8 +388,8 @@ function cardLabel(k, v) {
 function renderFace(node) {
     const root = node.__llmaRoot;
     if (!root) return;
-    // The model list sets model_name in code (no callback) after a provider
-    // switch, so a missing answer for the current pair is fetched from here.
+    // A model restored on load fires no callback, so a missing answer for the
+    // current pair is fetched from here.
     if (!infoOf(node) && !_pending.has(infoKey(node))) refreshInfo(node);
     renderProviders(node, root);
     renderModel(node, root);

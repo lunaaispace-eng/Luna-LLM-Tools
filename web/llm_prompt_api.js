@@ -240,8 +240,12 @@ function updateModelDropdown(node, options, preserveValue = false) {
         w.options = { values: values };
     }
 
+    // A model set here is announced like a pick by hand: the face re-reads the model's card and the presets
+    // refill the sliders from the callback (2026-12-13: set silently, a list slower than the face's watcher left
+    // both on the previous provider's values).
     if (!preserveValue && values.length > 0 && !values.includes(w.value)) {
         w.value = values[0];
+        try { w.callback?.(w.value, app.canvas, node); } catch (e) { console.warn("[Luna-LLMPromptAPI] model_name callback:", e); }
     }
 
     node.setDirtyCanvas(true, true);
