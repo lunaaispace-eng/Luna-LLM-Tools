@@ -108,7 +108,8 @@ class LMStudioTest(unittest.TestCase):
                    "loaded_instances": [], "capabilities": {"reasoning": reasoning}}]
         fake, _, _ = self._write("melody1437-26b-a4b-v2.0", fake=FakeLMStudio(models=models), quality="fast")
         body = fake.chat()
-        self.assertEqual((body["temperature"], body["top_p"], body["top_k"]), (1.0, 0.95, 64))
+        # Melody's own card (ReadyArt, 2026-12-12): temperature 0.8, top_p 0.95, min_p 0.03; top_k is Gemma 4's.
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["min_p"]), (0.8, 0.95, 64, 0.03))
         fake, _, _ = self._write("heretic-35b", fake=FakeLMStudio(models=models), quality="fast")
         body = fake.chat()
         self.assertEqual((body["temperature"], body["top_p"], body["top_k"]), (0.7, 0.8, 20))
@@ -120,14 +121,15 @@ class LMStudioTest(unittest.TestCase):
         fake, _, _ = self._write("qwen3.6-35b-a3b-uncensored", fake=FakeLMStudio(models=models), quality="fast")
         body = fake.chat()
         self.assertEqual(body["reasoning"], "off")
-        # Qwen's instruct values (model card, 2026-12-05); presence_penalty is not sent to LM Studio.
-        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["min_p"], body["repeat_penalty"]),
-                         (0.7, 0.8, 20, 0.0, 1.0))
+        # Qwen/Qwen3.6-35B-A3B's instruct values (model card, 2026-12-12), presence_penalty included.
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["min_p"], body["repeat_penalty"],
+                          body["presence_penalty"]), (0.7, 0.8, 20, 0.0, 1.0, 1.5))
         fake, _, _ = self._write("qwen3.6-35b-a3b-uncensored", fake=FakeLMStudio(models=models), quality="normal")
         body = fake.chat()
         self.assertEqual(body["reasoning"], "on")
-        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["repeat_penalty"]),
-                         (0.6, 0.95, 20, 1.05))
+        # The card's thinking values for general tasks: 1.0 / 0.95 / 20 / 0 / presence 1.5 / repetition 1.0.
+        self.assertEqual((body["temperature"], body["top_p"], body["top_k"], body["min_p"], body["repeat_penalty"],
+                          body["presence_penalty"]), (1.0, 0.95, 20, 0.0, 1.0, 1.5))
 
     def test_no_answer_is_an_error_and_the_model_still_unloads(self):
         # 2026-12-05: thinking filled the 8k context, the answer was empty and the sampler ran without a prompt.

@@ -411,6 +411,29 @@ def _today() -> str:
     return time.strftime("%Y-%m-%d")
 
 
+def _auto_sampling(provider: str, model_name: str, reasoning_effort: str, server_url: str = "",
+                   pictures: bool = False, lmstudio_record: dict | None = None) -> dict | None:
+    """The model card's sampling for this run (auto_settings): the family from the model's names, the set for the
+    mode that runs, decided by what is sent. One function for the run and the panel's dimmed sliders.
+
+    LM Studio: the reasoning value sent for the model (_lmstudio_reasoning), else the model's own default. Strata:
+    the effort sent, else the profile's own. Other providers: thinking off (the table is for local families)."""
+    cfg = PROVIDERS.get(provider) or {}
+    proto = cfg.get("native_protocol")
+    family = (model_name or "").lower()
+    thinking = False
+    if proto == "lmstudio":
+        rec = lmstudio_record if lmstudio_record is not None else _lmstudio_record(
+            _resolve_base_url(provider, server_url), _resolve_api_key(provider), model_name)
+        family = _lmstudio_family(rec, model_name)
+        thinking = _lmstudio_thinks(rec, reasoning_effort)
+    elif proto == "strata":
+        # The profile's arch (qwen4exp_q4_lite) names the family when its name does not.
+        thinking = _strata_thinks(model_name, reasoning_effort)
+        family += " " + str(_strata_profile_cfg(model_name).get("arch") or "").lower()
+    return _resolve_model_settings(family, thinking=thinking, pictures=pictures)
+
+
 def _quality_settings(provider: str, model_name: str, quality: str) -> dict | None:
     """What a quality level overrides for this provider and model.
 
@@ -860,6 +883,41 @@ def _lmstudio_arch(base_url: str, api_key: str | None, model: str) -> str:
     return str((info or {}).get("architecture") or "").lower()
 
 
+def _lmstudio_record(base_url: str, api_key: str | None, model: str) -> dict:
+    """LM Studio's entry for a model key ({} when the server does not answer or does not list it)."""
+    return next((m for m in _lmstudio_models(base_url, api_key) if m.get("key") == model), None) or {}
+
+
+def _lmstudio_family(record: dict, model: str) -> str:
+    """What names an LM Studio model for the sampling table: its key, architecture, publisher and display name.
+    A key alone can name nothing ("iq4_xs" is Unbound's) and a fine-tune's key may not name its base (Orion is
+    gemma4)."""
+    parts = [model, record.get("architecture"), record.get("publisher"), record.get("display_name")]
+    return " ".join(str(x) for x in parts if x).lower()
+
+
+def _lmstudio_reasoning(record: dict, reasoning_effort: str) -> str | None:
+    """The `reasoning` value sent for this model and effort; None sends nothing. The model's own options decide:
+    off / on models get "on" for any thinking level; a model without reasoning gets nothing."""
+    options = ((record.get("capabilities") or {}).get("reasoning") or {}).get("allowed_options") or []
+    want = {"none": "off", "off": "off", "low": "low", "medium": "medium", "high": "high",
+            "xhigh": "high", "on": "on"}.get((reasoning_effort or "").lower())
+    if not (options and want):
+        return None
+    if want not in options:
+        want = "on" if want != "off" and "on" in options else ("off" if "off" in options else None)
+    return want
+
+
+def _lmstudio_thinks(record: dict, reasoning_effort: str) -> bool:
+    """Does this LM Studio run think? What is sent decides; with nothing sent, the model's own default does."""
+    sent = _lmstudio_reasoning(record, reasoning_effort)
+    if sent:
+        return sent != "off"
+    reasoning = (record.get("capabilities") or {}).get("reasoning") or {}
+    return bool(reasoning.get("allowed_options")) and str(reasoning.get("default", "")).lower() not in ("", "off")
+
+
 def _apply_model_pattern(provider: str, models: list[str]) -> list[str]:
     """Keep only the models a provider's `model_pattern` admits.
 
@@ -1238,6 +1296,7 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
     name = (model or "").lower()
     badges: list[list[str]] = []
     lm: dict = {}
+    m = None
     if proto == "lmstudio":
         m = next((x for x in _lmstudio_models(server_url or cfg["base_url"], _resolve_api_key(provider), wake=True)
                   if x.get("key") == model), None)
@@ -1286,10 +1345,25 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
             opts = lm["reasoning"]
             v = v if v in opts else ("on" if v != "off" and "on" in opts else v)
         levels[q] = v
+    # What Auto sends at each level, and at custom for each reasoning choice, for the panel's dimmed sliders:
+    # {key: {"text": values, "pictures": values}}, key = a level or "custom:<reasoning_effort>". Local routes only.
+    sampling: dict = {}
+    if proto in ("lmstudio", "strata"):
+        rec = m if proto == "lmstudio" and m else ({} if proto == "lmstudio" else None)
+        keys = [(q, (_quality_settings(provider, model, q) or {}).get("reasoning_effort", ""))
+                for q in ("fast", "normal", "quality", "ultra")]
+        keys += [(f"custom:{e}", e) for e in ("none", "low", "medium", "high", "xhigh", "default")]
+        for key, effort in keys:
+            text = _auto_sampling(provider, model, effort, server_url, pictures=False, lmstudio_record=rec)
+            if text is None:
+                sampling = {}
+                break
+            sampling[key] = {"text": text, "pictures": _auto_sampling(provider, model, effort, server_url,
+                                                                      pictures=True, lmstudio_record=rec)}
     hidden = _gemini_hidden_models() if provider == "Gemini" else {}
     return {"provider": provider, "model": model, "status": _provider_status(provider, server_url),
             "providers": {p: _provider_status(p, server_url if p == provider else "")["ok"] for p in PROVIDERS},
-            "badges": badges, "lmstudio": lm, "levels": levels,
+            "badges": badges, "lmstudio": lm, "levels": levels, "sampling": sampling,
             "audio": proto in AUDIO_PROTOCOLS and "gemma" not in name,
             "hidden_count": len(hidden)}
 
@@ -2125,7 +2199,16 @@ def _send_chat_completion(
         f"prompt={pt}, completion={ct}{cache_note}{think_note}, time={elapsed:.2f}s"
     )
     reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+    # Speed, for local servers only (Strata, Custom): the server's own generation rate when it reports one
+    # (llama.cpp-style "timings"), else the tokens written over the whole request, prompt reading included, as
+    # Luna-LLMPrompt counts it. Cloud APIs count thinking differently (xAI leaves it out of completion_tokens), so
+    # a rate from their usage would mislead; none is shown for them.
+    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+    tok_s = timings.get("predicted_per_second")
+    if not tok_s and provider in ("Strata", "Custom") and isinstance(ct, int) and ct > 0 and elapsed > 0:
+        tok_s = ct / elapsed
     _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, served=data.get("model") or model,
+              tok_s=round(float(tok_s), 1) if tok_s else None,
               finish=str(first.get("finish_reason") or ""),
               reasoning_tokens=thought,
               reasoning=reasoning.strip() if isinstance(reasoning, str) else "")
@@ -2804,7 +2887,10 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
                             "max_output_tokens": int(sampling.get("max_tokens") or 4096)}
     if system:
         body["system_prompt"] = system
-    for k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty"):
+    # presence_penalty is not in LM Studio's documented /api/v1/chat fields, but it is applied: at temperature 0
+    # the same prompt reads differently at 0 and 2, exactly as on /v1/chat/completions, and leaving it out runs at
+    # 0 (TESTED 2026-12-12, LM Studio 2.86, qwen3.5-9b). The Qwen cards ask for 1.5 with thinking off.
+    for k in ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty"):
         if k in sampling:
             body[k] = sampling[k]
     if body.get("top_k") == 0:
@@ -2812,18 +2898,10 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
     if not loaded and context_length and context_length > 0:
         body["context_length"] = int(context_length)
 
-    # Reasoning: the model's own options decide. Off / on models get "on" for
-    # any thinking level; a model without reasoning gets nothing.
-    allowed = ((info or {}).get("capabilities") or {}).get("reasoning", {}) or {}
-    options = allowed.get("allowed_options") or []
-    e = (reasoning_effort or "").lower()
-    want = {"none": "off", "off": "off", "low": "low", "medium": "medium", "high": "high",
-            "xhigh": "high", "on": "on"}.get(e)
-    if options and want:
-        if want not in options:
-            want = "on" if want != "off" and "on" in options else ("off" if "off" in options else None)
-        if want:
-            body["reasoning"] = want
+    # Reasoning: the model's own options decide (_lmstudio_reasoning, which Auto's thinking check also uses).
+    want = _lmstudio_reasoning(info or {}, reasoning_effort)
+    if want:
+        body["reasoning"] = want
 
     t0 = time.perf_counter()
     data = _lmstudio_request(base_url, "/api/v1/chat", api_key, body, timeout=timeout)
@@ -3453,20 +3531,8 @@ def write_prompt_api(
     # manual dropdown click, so on workflow load the sliders keep stale
     # values — the same bug the local node was fixed for.
     if auto_settings:
-        thinking_on = (cfg.get("native_protocol") == "lmstudio" and level is not None
-                       and (quality or "").lower() != "fast")
-        family = (model_name or "").lower()
-        if cfg.get("native_protocol") == "lmstudio":
-            # LM Studio's architecture name finds the family of a fine-tune whose
-            # key does not name it (melody1437-26b-a4b is gemma4).
-            family += " " + _lmstudio_arch(_resolve_base_url(provider, server_url),
-                                           _resolve_api_key(provider), model_name)
-        elif cfg.get("native_protocol") == "strata":
-            # The card's set for the mode that runs (the effort sent, else the profile's own); the profile's
-            # arch (qwen4exp_q4_lite) names the family when its name does not.
-            thinking_on = _strata_thinks(model_name, reasoning_effort)
-            family += " " + str(_strata_profile_cfg(model_name).get("arch") or "").lower()
-        resolved = _resolve_model_settings(family, thinking=thinking_on)
+        resolved = _auto_sampling(provider, model_name, reasoning_effort, server_url,
+                                  pictures=bool(images_b64) or bool(labelled_images))
         if resolved:
             temperature = resolved["temperature"]
             top_p = resolved["top_p"]

@@ -374,8 +374,8 @@ class StrataPayloadTest(StrataBase):
         self.assertEqual(self.sampling(r), self.THINK)
         r = node._resolve_model_settings(UD, thinking=False)
         self.assertEqual(self.sampling(r), self.PLAIN)
-        # Qwen3.6 A3B keeps its own branch.
-        self.assertEqual(node._resolve_model_settings("qwen3.6-35b-a3b", thinking=True)["temperature"], 0.6)
+        # Qwen3.6 A3B keeps its own branch: its card's thinking set keeps presence 1.5 (Qwen4's is 0).
+        self.assertEqual(node._resolve_model_settings("qwen3.6-35b-a3b", thinking=True)["presence_penalty"], 1.5)
 
 
 class StrataFaceTest(StrataBase):

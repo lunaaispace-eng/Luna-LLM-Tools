@@ -175,8 +175,12 @@ class WriterApiTest(unittest.TestCase):
         _, kw = self._gguf(thinking=True)
         self.assertFalse(kw["disable_thinking"])
         self.assertFalse(kw["auto_settings"])
-        resolved = self.node._resolve_model_settings("qwen3-vl-8b.gguf")
-        self.assertEqual(kw["temperature"], resolved["temperature"])
+        # A thinking write gets the card's values for what it sends: two pictures here, so Qwen3-VL's "VL" set.
+        resolved = self.node._resolve_model_settings(self.node._gguf_family_name("Qwen3-VL-8B.gguf"), thinking=True,
+                                                     pictures=True)
+        self.assertEqual((kw["temperature"], kw["top_p"], kw["presence_penalty"]),
+                         (resolved["temperature"], resolved["top_p"], resolved["presence_penalty"]))
+        self.assertEqual(resolved["temperature"], 0.7)
 
     def test_gguf_busy(self):
         lock = self.node._RUNNER_LOCK

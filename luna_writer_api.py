@@ -74,10 +74,11 @@ def gguf_kwargs(*, model: str, request: str, context: str, media: list[dict], wi
               media_override=list(media), split_output=bool(split_output), output_format="text",
               disable_thinking=not thinking)
     if thinking and kw.get("auto_settings"):
-        # auto_settings forces thinking off in the node; apply the family's official sampling here instead,
-        # so thinking on keeps the same sampling.
+        # auto_settings forces thinking off in the node (custom level); apply the model card's thinking-mode
+        # sampling here instead, so a thinking write gets the card's thinking values.
         kw["auto_settings"] = False
-        resolved = node._resolve_model_settings((model or "").lower()) or {}
+        resolved = node._resolve_model_settings(node._gguf_family_name(model), thinking=True,
+                                                pictures=bool(media)) or {}
         for name in ("temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty"):
             if name in resolved:
                 kw[name] = resolved[name]

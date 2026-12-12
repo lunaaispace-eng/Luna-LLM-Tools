@@ -63,7 +63,7 @@ This pack is aimed at image and video generation workflows where an LLM turns a 
 - Automatic local model scanning from ComfyUI `models/LLM`.
 - Automatic mmproj pairing for local vision GGUF models.
 - Model family detected from the GGUF `general.architecture` header, not the filename, so repackaged quants route correctly.
-- Model-family sampling presets for Qwen, Gemma, Gemini, Grok, SuperGemma, and Llama.
+- Model-card sampling for every local model family, per mode (see Model-card sampling).
 - Reasoning is surfaced on the `log` output when thinking is enabled, instead of being silently discarded.
 - Guarded `llama_cpp` import so API/Grok nodes can still load if the local GGUF wheel is missing or broken.
 - API keys are read from environment variables or `.env`; they are not saved in workflow JSON.
@@ -139,7 +139,7 @@ Below them:
 
   MTP does not change the text, only the speed; a model without MTP heads skips it, except Gemma 4, which uses
   its drafter (2 draft tokens) at a context of 16k or less - see `mtp_draft_tokens` below. With thinking on and
-  `auto_settings` on, the family's official thinking-mode sampling is used.
+  `auto_settings` on, the model card's thinking-mode sampling is used (see Model-card sampling below).
 - **Last run** - time, tokens, tokens per second, how long it thought, and a `view thinking` link.
 - **✎ idea** - a large editor for your idea (Ctrl+Enter saves, Esc cancels).
 
@@ -171,7 +171,7 @@ All settings (the ones not on the face are in the ⚙ panel):
 | `user_prompt` | The idea, subject, or request to transform. It may point at pictures as `@image1`, `@image2`… (see [@ names](#-names)). |
 | `output_format` | `text`, `json`, or `list`. |
 | `split_output` | Splits model output into `positive` and `negative`. |
-| `auto_settings` | Applies recommended sampling and thinking controls for known model families. |
+| `auto_settings` | Sends the model card's sampling for the mode that runs (Model-card sampling, below); the dimmed sliders show it. |
 | `disable_thinking` | Disables/strips reasoning where supported. |
 | `temperature`, `max_tokens`, `n_ctx`, `seed`, `keep_model_loaded` | Main generation/runtime controls. `n_ctx` defaults to 16384: a preset, images at `vision_mp` 2 and a 4096-token answer fit; 8192 is enough for a text run (Krea with thinking ~7k) and costs the Gemma drafter less VRAM; use 32k with several images or video. Defaults: `split_output` off, `keep_model_loaded` off, `max_tokens` 4096. |
 | `load_mmproj` | Whether to pair the model with its vision projector. `auto` (default) loads it only when image/video/audio is connected, which frees ~0.6-1.1 GB of VRAM and the reserved image-token budget on text-only runs. `always` keeps it loaded so bypassing an image node does not change the load signature and force a full model reload. `never` is text-only regardless. VL models always keep their projector. |
@@ -352,6 +352,32 @@ The node runs the vendor's CLI, and the CLI uses the account you signed in with.
   copy.
 - `min_p` and `repeat_penalty` are sent only to LM Studio and Strata.
 
+### Model-card sampling (`auto_settings`)
+With `auto_settings` on, both writers send each local model's own model-card values (Hugging Face, read 2026-12-12)
+for the mode that runs: thinking on or off as the request actually sends it, with or without pictures. A fine-tune's
+own card wins for every value it states; the rest comes from its base model's card. MTP and the Gemma 4 drafter do not
+change these values. The dimmed sliders in ⚙ show the values the chosen level sends.
+
+| Family (models on this PC) | Thinking on | Thinking off |
+|---|---|---|
+| Qwen4-35B-A3B (Unsloth, ISTA) | 1.0 / 0.95 / 20 / 0 / presence 0 / rep 1.0 | 0.7 / 0.80 / 20 / 0 / presence 1.5 / rep 1.0 |
+| Qwen4 Unbound v1.3 (nokeepai) | 0.7 / 0.95 / 20 / 0 / presence 0 / rep 1.0 | 0.7 / 0.95 / 20 / 0 / presence 1.5 / rep 1.0 |
+| Qwen3.6-35B-A3B (HauhauCS, llmfan46) | 1.0 / 0.95 / 20 / 0 / presence 1.5 / rep 1.0 | 0.7 / 0.80 / 20 / 0 / presence 1.5 / rep 1.0 |
+| Qwen3.5-9B (HauhauCS) | 1.0 / 0.95 / 20 / 0 / presence 1.5 / rep 1.0 | 0.7 / 0.80 / 20 / 0 / presence 1.5 / rep 1.0 |
+| Qwen3.6-27B, Qwen3.8-27B (llmfan46, SuperQwen) | 1.0 / 0.95 / 20 / 0 / presence 0 / rep 1.0 | 0.7 / 0.80 / 20 / 0 / presence 1.5 / rep 1.0 |
+| Qwen3-VL-8B-Instruct (no thinking) | with pictures: 0.7 / 0.80 / 20 / 0 / presence 1.5 / rep 1.0 | text only: 1.0 / 1.0 / 40 / 0 / presence 2.0 / rep 1.0 |
+| Gemma 4 (Google, HauhauCS, llmfan46, Goetia, SuperGemma) | 1.0 / 0.95 / 64 / 0 / 0 / 1.0 | same |
+| Orion 26B-A4B v1.1 (TheDrummer: "low temp like 0.9") | 0.9 / 0.95 / 64 / 0 / 0 / 1.0 | same |
+| Melody1437 26B-A4B v2.0 (ReadyArt) | 0.8 / 0.95 / 64 / min_p 0.03 / 0 / 1.0 | same |
+
+Values: temperature / top_p / top_k / min_p / presence / repetition. Notes:
+- Unbound's card gives temperature ranges (0.6-0.8 at low, 0.6-1.0 at high) and uses 0.7 in every example; 0.7 is sent.
+- HauhauCS's Qwen3.5-9B card quotes temperature 0.6 for thinking "from the official Qwen authors"; the current
+  Qwen3.5-9B card says 1.0 with presence 1.5, which is sent.
+- LM Studio applies `presence_penalty` on its native chat API although its docs do not list it (TESTED 2026-12-12); the
+  node sends it. Leaving it out runs at 0.
+- A family not in the table keeps the sliders as set.
+
 **Strata.**
 - Set two values in the environment, or in the `.env` at the ComfyUI root, then restart ComfyUI:
   - `STRATA_CMD`: the path to Strata's `strata.cmd` (in its `app\control\bin` folder);
@@ -371,6 +397,7 @@ The node runs the vendor's CLI, and the CLI uses the account you signed in with.
   - A run config that names a model file that is not on this computer is refused before Strata starts.
   - If Strata prints that it is downloading or fetching anything, the node stops it at once and says so.
   - Prepare the model outside ComfyUI with `strata launch`.
+
 - **Sampling and thinking.**
   - Strata gets every sampling value, `min_p 0` and repetition `1.0` included, so its own defaults never apply.
   - `auto_settings` sends Qwen4's model-card values for the mode that runs:

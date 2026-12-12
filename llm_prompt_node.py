@@ -979,92 +979,83 @@ def _resolve_model_paths(model_name: str) -> tuple[Path, Path | None]:
     return model_path, mmproj_path
 
 
-def _resolve_model_settings(name_lower: str, thinking: bool = False) -> dict | None:
-    """Return the correct sampling settings for a known model family, or None.
+def _gguf_family_name(model_name: str) -> str:
+    """What names a GGUF for the sampling table: its display name plus the file's architecture (a fine-tune named
+    "Orion-26B..." is gemma4 inside)."""
+    name = (model_name or "").lower()
+    try:
+        path, _ = _resolve_model_paths(model_name)
+        arch = _read_gguf_arch(path)
+    except Exception:
+        arch = ""
+    return f"{name} {arch}".strip()
 
-    Source of truth: the official LM Studio model.yaml recommendations
-    (hub/models/.../model.yaml -> config.operation.fields). Values target
-    NON-thinking prompt generation; thinking=True returns the family's
-    thinking-mode values where they differ (Qwen dense), for the quality levels
-    that turn thinking on.
 
-    This is applied SERVER-SIDE in generate() so the right values reach the
-    model regardless of the frontend JS preset's timing (which only fires on
-    manual dropdown clicks, not on workflow load / node creation / refresh).
+def _sampling(t, p, k, m, pr, r) -> dict:
+    return {"temperature": t, "top_p": p, "top_k": k, "min_p": m, "presence_penalty": pr, "repetition_penalty": r}
 
-    Detection is by the model's display name (filename), which is reliable and
-    available before load — unlike self.loaded_model_name_lower which lags one
-    run behind on a model switch.
+
+# Each family's values from its own model card on Hugging Face (read 2026-12-12; the table with the links is in
+# SPEC § 2, Sampling). A fine-tune's own card wins for every value it states; the rest is its base model's, for the
+# mode that runs. Qwen's "general tasks" rows are used: prompt writing is not coding.
+_QWEN_OFF = _sampling(0.7, 0.8, 20, 0.0, 1.5, 1.0)            # every Qwen card here, thinking off ("instruct")
+_CARD_SAMPLING = {
+    # Qwen/Qwen4-35B-A3B: thinking / non-thinking.
+    "qwen4": (_sampling(1.0, 0.95, 20, 0.0, 0.0, 1.0), _QWEN_OFF),
+    # nokeepai/Qwen4-35B-A3B-Unbound: temperature 0.7 (the card's examples; its table gives 0.6-0.8 at low and
+    # 0.6-1.0 at high), top_p 0.95, top_k 20, repetition 1.0 at every level; presence and min_p are Qwen4's.
+    "unbound": (_sampling(0.7, 0.95, 20, 0.0, 0.0, 1.0), _sampling(0.7, 0.95, 20, 0.0, 1.5, 1.0)),
+    # Qwen/Qwen3.6-35B-A3B and Qwen/Qwen3.5-9B: thinking keeps presence 1.5.
+    "qwen36_a3b": (_sampling(1.0, 0.95, 20, 0.0, 1.5, 1.0), _QWEN_OFF),
+    "qwen35": (_sampling(1.0, 0.95, 20, 0.0, 1.5, 1.0), _QWEN_OFF),
+    # Qwen/Qwen3.6-27B and Qwen/Qwen3.8-27B: thinking has presence 0.
+    "qwen36_27b": (_sampling(1.0, 0.95, 20, 0.0, 0.0, 1.0), _QWEN_OFF),
+    "qwen38": (_sampling(1.0, 0.95, 20, 0.0, 0.0, 1.0), _QWEN_OFF),
+}
+# Qwen/Qwen3-VL-8B-Instruct (no thinking mode): "VL" with pictures, "Text" without.
+_QWEN_VL_PICTURES = _sampling(0.7, 0.8, 20, 0.0, 1.5, 1.0)
+_QWEN_VL_TEXT = _sampling(1.0, 1.0, 40, 0.0, 2.0, 1.0)
+# google/gemma-4-*-it: one set for every use, thinking or not. Fine-tunes that state their own:
+_GEMMA4 = _sampling(1.0, 0.95, 64, 0.0, 0.0, 1.0)
+_ORION = _sampling(0.9, 0.95, 64, 0.0, 0.0, 1.0)              # TheDrummer/Orion-26B-A4B-v1.1: "low temp like 0.9"
+_MELODY = _sampling(0.8, 0.95, 64, 0.03, 0.0, 1.0)            # ReadyArt/Melody1437-26B-A4B-v2.0: 0.8 / 0.95 / min_p 0.03
+
+
+def _resolve_model_settings(name_lower: str, thinking: bool = False, pictures: bool = False) -> dict | None:
+    """The model card's sampling for this model, for the mode that runs; None for a family not in the table.
+
+    name_lower: what names the model, lower case: the file or model key, plus its architecture and, for LM Studio,
+    its publisher and display name (a key like "iq4_xs" names nothing). thinking: whether this run thinks.
+    pictures: whether pictures are sent (Qwen3-VL's card has one set with pictures and one without).
+
+    Applied server-side in both writers, so the values reach the model whatever the sliders show.
     """
     n = name_lower or ""
-
-    # Gemma 3 / 4 (all sizes incl. e2b/e4b/26b-a4b/31b):
-    #   YAML: temperature 1.0, top_k 64, top_p 0.95. No min_p / presence / rep.
-    if "gemma" in n:
-        return {
-            "temperature": 1.0, "top_p": 0.95, "top_k": 64,
-            "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0,
-        }
-
-    # Qwen 3-VL / 2.5-VL (vision): these run through llama-cpp's vision handler,
-    # which does NOT reliably apply presence_penalty — so the aggressive Qwen
-    # text preset (min_p 0, presence 1.5) left nothing to stop repetition and
-    # abliterated VL builds spiralled into endless "no X, no Y" loops. Use a
-    # loop-resistant profile instead: a min_p floor plus a real repeat_penalty
-    # (the lever that actually works on the vision path), and no presence_penalty.
-    if "qwen" in n and "vl" in n:
-        return {
-            "temperature": 0.7, "top_p": 0.9, "top_k": 20,
-            "min_p": 0.05, "presence_penalty": 0.0, "repetition_penalty": 1.1,
-        }
-
-    # Qwen4 (Qwen4-35B-A3B, Strata's arch qwen4exp_*): its own model card, per mode (read 2026-12-12, the same
-    # values Strata's serve/qwen4_dialect.py carries). Before the Qwen 3.6 A3B branch, which would catch "a3b".
+    if "unbound" in n:
+        on, off = _CARD_SAMPLING["unbound"]
+        return dict(on if thinking else off)
+    if "orion" in n:
+        return dict(_ORION)
+    if "melody" in n:
+        return dict(_MELODY)
+    if "gemma" in n or "goetia" in n:
+        return dict(_GEMMA4)
+    if "qwen" in n and re.search(r"[-_ .]vl\b|[-_ .]vl[-_ .]|qwen[\d.]*vl", n):
+        return dict(_QWEN_VL_PICTURES if pictures else _QWEN_VL_TEXT)
     if "qwen4" in n:
-        if thinking:
-            return {
-                "temperature": 1.0, "top_p": 0.95, "top_k": 20,
-                "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0,
-            }
-        return {
-            "temperature": 0.7, "top_p": 0.8, "top_k": 20,
-            "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
-        }
-
-    # Qwen 3.6 MoE "a3b" variant ("moe": LM Studio's architecture name, qwen35moe).
-    # Thinking: LM Studio's YAML, a lower temperature (0.6). Thinking off: the
-    # model card's instruct values (Qwen/Qwen3.6-35B-A3B, Best Practices,
-    # checked 2026-12-05), the same as the dense models below.
-    if "qwen" in n and ("a3b" in n or "moe" in n):
-        if thinking:
-            return {
-                "temperature": 0.6, "top_p": 0.95, "top_k": 20,
-                "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.05,
-            }
-        return {
-            "temperature": 0.7, "top_p": 0.8, "top_k": 20,
-            "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
-        }
-
-    # Qwen 3.0 / 3.5 / 3.6 (dense, text):
-    #   Official non-thinking values (Qwen3.6 model card, Unsloth) — temp 0.7,
-    #   top_p 0.8, top_k 20, min_p 0, presence_penalty 1.5, repetition_penalty
-    #   1.0. The extra repeat_penalty 1.05 this used to add, stacked on presence
-    #   1.5 over llama.cpp's 64-token penalty window, tipped long Krea prompts into
-    #   punctuation-less word salad; with 1.0 the same seed is clean (2026-10-10).
-    if "qwen" in n:
-        if thinking:
-            # Official thinking-mode values (Qwen3.5/3.6 model cards, Unsloth).
-            return {
-                "temperature": 1.0, "top_p": 0.95, "top_k": 20,
-                "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
-            }
-        return {
-            "temperature": 0.7, "top_p": 0.8, "top_k": 20,
-            "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
-        }
-
-    return None
+        fam = "qwen4"
+    elif "qwen" in n and ("a3b" in n or "moe" in n):
+        fam = "qwen36_a3b"
+    elif "qwen3.8" in n or "qwen3_8" in n:
+        fam = "qwen38"
+    elif "qwen3.6" in n or "qwen3_6" in n:
+        fam = "qwen36_27b"
+    elif "qwen" in n:
+        fam = "qwen35"
+    else:
+        return None
+    on, off = _CARD_SAMPLING[fam]
+    return dict(on if thinking else off)
 
 
 # Quality levels for the node's `quality` input. Each sets thinking, the
@@ -2471,7 +2462,9 @@ class _LLMRunner:
         # presence_penalty arrives from the widget; auto_settings may override it.
         if auto_settings:
             thinking_on = level is not None and not disable_thinking
-            resolved = _resolve_model_settings((model_name or "").lower(), thinking=thinking_on)
+            resolved = _resolve_model_settings(
+                _gguf_family_name(model_name), thinking=thinking_on,
+                pictures=_gguf_pictures_sent(image, reference_image, refs) > 0)
             if resolved:
                 if level is None:
                     disable_thinking = True
@@ -3065,7 +3058,21 @@ def _model_info(display_name: str) -> dict:
         "loaded": loaded,
         "n_ctx": int(sig.get("n_ctx", 0)) if loaded else 0,
         "mtp_active": int(sig.get("mtp_draft", 0)) if loaded else 0,
+        "sampling": _auto_sampling_table(f"{display_name.lower()} {arch}"),
     }
+
+
+def _auto_sampling_table(family_name: str) -> dict:
+    """What Auto sends at each level, for the panel's dimmed sliders: {level: {"text": values, "pictures": values}}.
+    "custom" runs with thinking off (Auto forces it there). {} for a family not in the table."""
+    out: dict = {}
+    for q in list(QUALITY_LEVELS) + ["custom"]:
+        thinking = bool(QUALITY_LEVELS.get(q, {}).get("thinking"))
+        text = _resolve_model_settings(family_name, thinking=thinking, pictures=False)
+        if text is None:
+            return {}
+        out[q] = {"text": text, "pictures": _resolve_model_settings(family_name, thinking=thinking, pictures=True)}
+    return out
 
 
 try:

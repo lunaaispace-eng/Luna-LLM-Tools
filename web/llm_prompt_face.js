@@ -24,7 +24,7 @@
 
 import { app } from "/scripts/app.js";
 // Versioned: browsers kept an old copy of this module after Ctrl+F5 (2026-10-10). Bump on every change.
-import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=8";
+import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=9";
 
 const NODE = "Luna-LLMPrompt";
 const FACE = "llm_face";
@@ -231,8 +231,20 @@ function toCustom(node) {
     setLevel(node, "custom");
 }
 
+
+// Whether this node sends pictures: an image-carrying input is wired. Qwen3-VL's card has one sampling set with
+// pictures and one without (llm_prompt_node.py, _resolve_model_settings).
+const PICTURE_INPUTS = ["image", "reference_image", "refs", "video"];
+const sendsPictures = (node) => (node.inputs || []).some((i) => PICTURE_INPUTS.includes(i.name) && i.link != null);
+const AUTO_KEY = { repeat_penalty: "repetition_penalty" };
+
 const PANEL_API = {
     C, widget, setValue, setLevel, toCustom, levelOf: (n) => levelOf(n), renderFace: (n) => renderFace(n),
+    autoValue(n, name) {
+        const row = _info.get(widget(n, "model_name")?.value)?.sampling?.[levelOf(n)];
+        const set = row && (sendsPictures(n) ? row.pictures : row.text);
+        return set ? set[AUTO_KEY[name] || name] : undefined;
+    },
     levelValue(n, name) {
         const lv = LEVELS.find((l) => l.key === levelOf(n));
         if (!lv) return undefined;

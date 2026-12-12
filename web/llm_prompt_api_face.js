@@ -15,7 +15,7 @@
 // run would not send. Plan: plans/api-node-ui.md (mockup approved 2026-10-12).
 
 import { app } from "/scripts/app.js";
-import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=8";
+import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=9";
 
 const NODE = "Luna-LLMPromptAPI";
 const FACE = "llm_api_face";
@@ -301,7 +301,9 @@ function lastRunText(s) {
     const p = [`${Number(s.seconds || 0).toFixed(1)} s`];
     if (s.load_s) p.push(`load ${s.load_s} s`);
     if (s.tokens_out != null) p.push(s.tokens_in != null ? `in ${s.tokens_in} / out ${s.tokens_out} tok` : `${s.tokens_out} tok`);
-    if (s.tok_s) p.push(`${s.tok_s} tok/s`);
+    // Speed for the local routes (LM Studio, Strata, Custom): the engine's own figure, recorded by the sender.
+    // Cloud APIs count thinking tokens differently, so no rate is shown for them.
+    if (s.tok_s && ["LM Studio", "Strata", "Custom"].includes(s.provider)) p.push(`${s.tok_s} tok/s`);
     if (s.reasoning_tokens) p.push(`thought ${s.reasoning_tokens} tok`);
     if (s.served && s.model && s.served !== s.model && !String(s.served).startsWith(`${s.model}-`)) p.push(`served by ${s.served}`);
     if (s.model_state) p.push(s.model_state);
@@ -576,8 +578,22 @@ const USES = {
     gemini_video_fps: ["gemini"],
 };
 
+
+// Whether this node sends pictures: an image-carrying input is wired. Qwen3-VL's card has one sampling set with
+// pictures and one without (llm_prompt_node.py, _resolve_model_settings).
+const PICTURE_INPUTS = ["image", "reference_image", "refs", "video"];
+const sendsPictures = (node) => (node.inputs || []).some((i) => PICTURE_INPUTS.includes(i.name) && i.link != null);
+const AUTO_KEY = { repeat_penalty: "repetition_penalty" };
+
 const PANEL_API = {
     C, widget, setValue, setLevel, toCustom, levelValue,
+    autoValue(n, name) {
+        const lv = levelOf(n);
+        const key = lv === "custom" ? `custom:${widget(n, "reasoning_effort")?.value ?? "default"}` : lv;
+        const row = infoOf(n)?.sampling?.[key];
+        const set = row && (sendsPictures(n) ? row.pictures : row.text);
+        return set ? set[AUTO_KEY[name] || name] : undefined;
+    },
     levelOf: (n) => levelOf(n), renderFace: (n) => renderFace(n),
     title: "Settings",
     sections: SECTIONS,
@@ -609,7 +625,9 @@ const PANEL_API = {
         const k = kindOf(provOf(n));
         if (title === "Sampling") {
             return val("auto_settings")
-                ? "Auto is on: the model's official values replace the dimmed sliders (known families only)."
+                ? (infoOf(n)?.sampling && Object.keys(infoOf(n).sampling).length
+                    ? "Auto is on: the dimmed sliders show the model card's values this level sends."
+                    : "Auto is on: the model's official values replace the dimmed sliders (known families only).")
                 : "Auto is off: these values are used as set.";
         }
         if (title === "Reasoning") {

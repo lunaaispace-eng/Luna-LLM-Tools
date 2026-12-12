@@ -128,7 +128,8 @@ function fmt(v, step) {
 export function openPanel(node, api) {
     // api: { C, widget, setValue(node, name, v), renderFace, levelOf, setLevel, levels, showOnNode }
     // Optional (the API node, 2026-10-12): sections, levelOwned, autoOwned, title,
-    // sectionNote(node, title) -> text | undefined, rowVisible(node, name) -> bool.
+    // sectionNote(node, title) -> text | undefined, rowVisible(node, name) -> bool,
+    // autoValue(node, name) -> the value Auto sends for a dimmed row, or undefined (then the widget's).
     // Left out, the GGUF node's own tables and notes apply unchanged.
     if (isPanelOpenFor(node)) { closePanel(); return; }
     closePanel();
@@ -193,7 +194,7 @@ export function openPanel(node, api) {
             note.className = "llmp-r col llmp-note";
             refreshers.push(() => {
                 note.textContent = val("auto_settings")
-                    ? "Auto is on: the model's official values replace the dimmed sliders."
+                    ? "Auto is on: the dimmed sliders show the model card's values this level sends."
                     : "Auto is off: these values are used as set.";
             });
             box.appendChild(note);
@@ -329,7 +330,13 @@ function buildRow(node, [name, label, kind, chips], val, set, refreshers, api, a
         range.addEventListener("change", () => commit(range.value));
         nb.addEventListener("change", () => commit(nb.value));
         r.append(range, nb);
-        refreshers.push(() => { const v = val(name); range.value = v; nb.value = fmt(v, step); dimIfAuto(); });
+        // Auto on: the dimmed slider shows what the run sends (api.autoValue, from the server's table), not the
+        // widget's stored value, which Auto replaces.
+        refreshers.push(() => {
+            const av = autoOwned.has(name) && val("auto_settings") ? api.autoValue?.(node, name) : undefined;
+            const v = av !== undefined ? av : val(name);
+            range.value = v; nb.value = fmt(v, step); dimIfAuto();
+        });
     } else if (kind === "number") {
         r.classList.add("wide");
         const nb = document.createElement("input");
