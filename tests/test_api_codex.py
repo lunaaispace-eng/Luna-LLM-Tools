@@ -130,5 +130,44 @@ class RuntimeFilesTest(unittest.TestCase):
         self.assertNotEqual(os.path.normcase(str(mod._MODEL_CHECK_FILE.parent)), os.path.normcase(_comfy.ROOT))
 
 
+class CodexWriterHomeTest(unittest.TestCase):
+    """CODEX_WRITER_HOME (opt-in, 2026-12-12): Codex loads its home's global AGENTS.md into every run and no option
+    turns that off, so a user can give the writer a home of its own that holds only a login. Unset, nothing changes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _comfy.load("llm_prompt_api_node")
+
+    _run = CodexBareWriterTest._run
+
+    def _with(self, value, files=()):
+        env = {"CODEX_WRITER_HOME": value} if value is not None else {}
+        with mock.patch.object(self.mod, "_load_env_file_keys", lambda: {}), \
+                mock.patch.dict(os.environ, env):
+            if value is None:
+                os.environ.pop("CODEX_WRITER_HOME", None)
+            return self._run([{"role": "user", "content": "U"}])
+
+    def test_unset_leaves_codex_home_alone(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": "D:/real-home"}):
+            r = self._with(None)
+        self.assertEqual(r["env"].get("CODEX_HOME"), "D:/real-home")
+
+    def test_set_points_the_writer_at_its_own_home(self):
+        with tempfile.TemporaryDirectory() as home:
+            pathlib.Path(home, "auth.json").write_text("{}", encoding="utf-8")
+            r = self._with(home)
+        self.assertEqual(r["env"]["CODEX_HOME"], home)
+
+    def test_a_missing_folder_is_an_error_that_names_the_setting(self):
+        with self.assertRaisesRegex(RuntimeError, "CODEX_WRITER_HOME"):
+            self._with("D:/no/such/codex-writer-home")
+
+    def test_a_folder_without_a_login_says_how_to_log_in(self):
+        with tempfile.TemporaryDirectory() as home:
+            with self.assertRaisesRegex(RuntimeError, "codex login"):
+                self._with(home)
+
+
 if __name__ == "__main__":
     unittest.main()

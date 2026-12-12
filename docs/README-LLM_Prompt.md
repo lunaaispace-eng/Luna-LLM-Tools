@@ -340,6 +340,14 @@ The node runs the vendor's CLI, and the CLI uses the account you signed in with.
 
 - Do not set the provider's API key for this: the node hides `XAI_API_KEY`, `OPENAI_API_KEY` and the Gemini keys from the
   CLI, so the call always goes to the subscription, never to API credit.
+- **Codex and your global `AGENTS.md` (optional, `CODEX_WRITER_HOME`).** Codex puts the `AGENTS.md` in its home folder
+  (`~/.codex`, or `CODEX_HOME`) into every run, and no option turns that off, so whatever you keep there reaches the
+  prompt writer too. To keep it out, give the node a Codex home of its own that holds only a login:
+  1. Create a folder, for example `D:\codex-writer`.
+  2. In a terminal: `$env:CODEX_HOME = "D:\codex-writer"; codex login` (a separate sign-in, so your normal Codex login
+     is never touched).
+  3. Add `CODEX_WRITER_HOME=D:\codex-writer` to the `.env` at the ComfyUI root (or set it in the environment).
+  Without the setting nothing changes: the node uses Codex's own home, as before.
 - Which plans the vendor lets use its CLI is the vendor's call (xAI lists SuperGrok and X Premium+ for the Grok CLI).
 
 **LM Studio.**

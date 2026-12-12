@@ -2613,6 +2613,25 @@ del _feature
 _CODEX_DROP_ENV = ("OPENAI_API_KEY", "CODEX_API_KEY")
 
 
+def _codex_writer_home() -> str:
+    """CODEX_WRITER_HOME, opt-in (environment, else the ComfyUI .env): a Codex home that holds only a login.
+
+    Codex puts its home's global AGENTS.md into every run, and no flag or setting turns that off (codex-cli 0.169.0,
+    TESTED 2026-12-12: a check prompt quoted the user's workspace rules from it). With this set, the writer runs in a
+    home of its own and the prompt is the preset alone. Unset: "" and Codex's own home, as before."""
+    value = (os.environ.get("CODEX_WRITER_HOME") or _load_env_file_keys().get("CODEX_WRITER_HOME") or "").strip()
+    if not value:
+        return ""
+    home = Path(value)
+    login = (f"Log in there once: set CODEX_HOME={value} in a terminal and run `codex login`, "
+             "or remove CODEX_WRITER_HOME.")
+    if not home.is_dir():
+        raise RuntimeError(f"CODEX_WRITER_HOME is {value}, which does not exist. Create the folder. {login}")
+    if not (home / "auth.json").is_file():
+        raise RuntimeError(f"CODEX_WRITER_HOME {value} holds no Codex login. {login}")
+    return str(home)
+
+
 def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
     """Codex CLI headless on the ChatGPT login. Live-tested 2026-10-04; bare since 2026-12-04.
 
@@ -2626,6 +2645,9 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
     system, text, images = _cli_split_messages(messages)
     prompt = text or "Describe a scene vividly."
     env = {k: v for k, v in os.environ.items() if k not in _CODEX_DROP_ENV}
+    writer_home = _codex_writer_home()
+    if writer_home:
+        env["CODEX_HOME"] = writer_home
     with _cli_workdir() as wd:
         out = Path(wd) / "last.txt"
         rules = Path(wd) / "instructions.md"
