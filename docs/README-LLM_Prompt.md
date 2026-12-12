@@ -40,7 +40,7 @@ This pack is aimed at image and video generation workflows where an LLM turns a 
 | Node | What it does |
 | --- | --- |
 | `Luna-LLMPrompt` | Local GGUF prompt generation through `llama-cpp-python`. Supports Qwen, Gemma, Llama-style models, vision projectors, image/reference/video/audio inputs, model-family presets, and model caching. |
-| `Luna-LLMPromptAPI` | Prompt generation with cloud models (Gemini, Grok, OpenAI), local models through LM Studio, your subscriptions (Claude Max, Codex, SuperGrok, Gemini through Antigravity) or any OpenAI-compatible server. Same presets and output splitter as the local node; quality levels, a ⚙ panel, audio input on Gemini. |
+| `Luna-LLMPromptAPI` | Prompt generation with cloud models (Gemini, Grok, OpenAI), local models through LM Studio or Strata, your subscriptions (Claude Max, Codex, SuperGrok, Gemini through Antigravity) or any OpenAI-compatible server. Same presets and output splitter as the local node; quality levels, a ⚙ panel, audio input on Gemini. |
 | `Luna-GeminiImage` | Google Gemini image generation and editing (Nano Banana Pro / Nano Banana 2.1 / Nano Banana 2) using your own `GEMINI_API_KEY`. Live model list, up to 4K, reference-image editing, multimodal text + thought-image outputs. |
 | `Luna-GeminiOmniVideo` | Google Gemini Omni (`gemini-omni-1.2-flash`) text/image-to-video, video edit and extend over the Interactions API, 3–15 s, with your own `GEMINI_API_KEY`. |
 | `Luna-GPTImage` | OpenAI GPT Image generation and editing (gpt-image-2.6 and 2.5 flare / sunburst, gpt-image-2) with your own `OPENAI_API_KEY`: free sizes up to 3840x2160, multi-image edit, MASK inpainting, transparent background. |
@@ -253,13 +253,14 @@ Outputs:
 ## Luna-LLMPromptAPI
 
 The API node uses the same prompt library and splitter, but sends requests to cloud APIs, your
-subscriptions, or LM Studio.
+subscriptions, LM Studio or Strata.
 
 ### The node face
 
 Like the local node, the API node shows a compact face; every other setting lives in the **⚙** panel.
 
-- **Provider buttons** with a dot: green means ready (key found, LM Studio's server up, CLI found).
+- **Provider buttons** with a dot: green means ready (key found, LM Studio's server up, CLI found; for Strata,
+  `strata.cmd` and at least one profile found).
 - **Model card**: what the model can do (vision, video + audio, reasoning options); for LM Studio also the
   quant, size and whether it is loaded. **↻** refreshes the model list — for Gemini it also re-checks every
   listed model (about 20 tiny calls, under $0.01) and hides retired ones.
@@ -275,6 +276,7 @@ Like the local node, the API node shows a compact face; every other setting live
 | Grok (xAI) | low | medium | high | xhigh |
 | OpenAI | none | low | medium | high |
 | LM Studio | off | on | on | on (models that offer only off / on) |
+| Strata (Qwen4) | off | low, thinking budget 2,048 | high, 4,096 | xhigh, 8,192 |
 | Claude Max, Codex, SuperGrok | low | medium | high | xhigh |
 | Gemini (Antigravity) | -low model | -medium | -high | -high (-xhigh on Gemini 4 Neon) |
 
@@ -309,6 +311,7 @@ Workflows saved with older versions of the node load with their values in the ri
 | `OpenAI` | OpenAI Chat Completions, dropdown limited to the GPT-5.6 and GPT-6 families. | `OPENAI_API_KEY`. |
 | `Anthropic` | The Anthropic Messages API (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. Effort comes from `reasoning_effort` / `quality`; the sampling sliders are not sent (current Claude models reject them). | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
+| `Strata` | Local Qwen4 through [Strata](https://github.com/Niko1221/Strata): the node starts the chosen profile on the run (`strata serve`, OpenAI-compatible at `http://127.0.0.1:8093/v1`) and stops it after. | None. Needs `STRATA_CMD` and `STRATA_HOME` (below). |
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. | The CLI's own login. |
 | `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox, as a bare writer: the preset replaces Codex's own instructions, and your Codex config, skills, memories and web search stay out; the OpenAI API key is hidden from it. | The CLI's own login. |
 | `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
@@ -347,7 +350,36 @@ The node runs the vendor's CLI, and the CLI uses the account you signed in with.
   (e.g. Luna Bridge) already loaded is used as it is and stays loaded.
 - `context_length` (default 8k) applies only when this node loads the model — LM Studio would otherwise load a second
   copy.
-- `min_p` and `repeat_penalty` are sent only to LM Studio.
+- `min_p` and `repeat_penalty` are sent only to LM Studio and Strata.
+
+**Strata.**
+- Set two values in the environment, or in the `.env` at the ComfyUI root, then restart ComfyUI:
+  - `STRATA_CMD`: the path to Strata's `strata.cmd` (in its `app\control\bin` folder);
+  - `STRATA_HOME`: the folder with Strata's saved run configs. Without it, Strata's default `~\.strata` is used.
+  - `STRATA_INSTALL_DIR` and `STRATA_COMPONENTS_DIR` are passed on to Strata when set.
+- **The model list** is Strata's run configs, `STRATA_HOME\strata-<model>.json`. Make one with `strata launch` (for
+  example `--save-preset`) outside ComfyUI.
+- **Load and unload.** On the run, the node starts the chosen profile with `strata serve --profile <run config> --port
+  <port> --offline` and waits until it answers.
+  - With `unload_after_run` on (the default) it stops the Strata server it started after the run, so the card is free
+    for the next node.
+  - Off keeps it loaded for the next shots. The last run with it on stops it.
+  - Choosing another profile stops the first.
+  - If ComfyUI closes or crashes, Strata ends with it.
+  - A Strata server you started yourself is used as it is and never stopped, when it serves the chosen model.
+- **It never downloads.**
+  - A run config that names a model file that is not on this computer is refused before Strata starts.
+  - If Strata prints that it is downloading or fetching anything, the node stops it at once and says so.
+  - Prepare the model outside ComfyUI with `strata launch`.
+- **Sampling and thinking.**
+  - Strata gets every sampling value, `min_p 0` and repetition `1.0` included, so its own defaults never apply.
+  - `auto_settings` sends Qwen4's model-card values for the mode that runs:
+    - thinking: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence 0, repetition 1.0;
+    - non-thinking: 0.7, 0.80, 20, 0, 1.5, 1.0.
+  - The quality cards send `reasoning_effort` off / low / high / xhigh with a thinking budget of 2,048 / 4,096 / 8,192
+    tokens. The budget is added to `max_tokens`, because Strata counts the thinking in it.
+- **Pictures** need a run config with a `vision` section, which names Strata's picture reader and the model's
+  `mmproj` file.
 
 **Audio input.**
 - Connect a ComfyUI **AUDIO** output to the `audio` socket (up to 15 minutes).
@@ -399,7 +431,7 @@ validate
 video_input_mode
 video_sample_frames
 gemini_video_fps
-min_p, repeat_penalty, context_length, unload_after_run   (LM Studio)
+min_p, repeat_penalty, context_length, unload_after_run   (LM Studio; Strata: all but context_length)
 ```
 
 - Optional inputs: `style`, `context`, `width` / `height`, `image`, `video`, `audio`, `frames`, `asset_brief`, `refs`

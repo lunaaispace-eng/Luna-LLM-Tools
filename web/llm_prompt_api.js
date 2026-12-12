@@ -122,6 +122,14 @@ const PROVIDERS = {
         envVar: null,
         fallback: ["<start LM Studio's server and refresh>"],
     },
+    // Local Qwen4 through Strata; the list is Strata's profiles (STRATA_HOME), from the server route.
+    "Strata": {
+        defaultUrl: "http://127.0.0.1:8093/v1",
+        liveModels: true,
+        needsAuth: false,
+        envVar: null,
+        fallback: ["<no Strata profiles: set STRATA_HOME and refresh>"],
+    },
     // Subscription CLI routes - no key, no live list (see the Python side).
     "Claude (Max)": {
         defaultUrl: "",
@@ -180,8 +188,8 @@ function classifyCapability(modelId) {
 }
 
 function shouldShow(modelId, filterMode, provider) {
-    // LM Studio lists only its LLMs, and local names often carry "instruct".
-    if (provider !== "LM Studio" && NON_CHAT_PATTERN.test(modelId)) return false;  // always hide non-chat
+    // LM Studio lists only its LLMs, and local names often carry "instruct"; Strata's list is its profiles.
+    if (provider !== "LM Studio" && provider !== "Strata" && NON_CHAT_PATTERN.test(modelId)) return false;  // always hide non-chat
     if (filterMode === "all") return true;
     const cap = classifyCapability(modelId);
     if (filterMode === "text only") return cap === "text";

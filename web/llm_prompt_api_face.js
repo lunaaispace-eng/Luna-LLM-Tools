@@ -36,6 +36,7 @@ const PROVIDERS = {
     "OpenAI": ["OpenAI", "openai"],
     "Anthropic": ["Claude API", "anthropic"],
     "LM Studio": ["LM Studio", "lmstudio"],
+    "Strata": ["Strata", "strata"],
     "Claude (Max)": ["Claude Max", "cli"],
     "Codex (ChatGPT)": ["Codex", "cli"],
     "Grok (SuperGrok)": ["SuperGrok", "cli"],
@@ -381,6 +382,7 @@ function renderModel(node, root) {
 function cardLabel(k, v) {
     if (!v) return "";
     if (k === "lmstudio") return `reasoning ${v}`;
+    if (k === "strata") return v === "off" ? "thinking off" : `thinking ${v}`;
     if (k === "gemini") return `thinking ${v}`;
     return v === "none" ? "no reasoning" : `effort ${v}`;
 }
@@ -525,10 +527,10 @@ const SECTIONS = [
         ["reasoning_effort", "Reasoning effort", "combo"],
         ["gemini_thinking_level", "Thinking level", "combo"],
     ] },
-    { title: "LM Studio", icon: "⚡", rows: [
+    { title: "Local model", icon: "⚡", rows: [
         ["context_length", "Context (when this node loads)", "chips",
             [["model default", 0], ["4k", 4096], ["8k", 8192], ["16k", 16384], ["32k", 32768]]],
-        ["unload_after_run", "Unload after the run (only if this node loaded it)", "toggle"],
+        ["unload_after_run", "Unload after the run (only what this node loaded)", "toggle"],
     ] },
     { title: "Output", icon: "≡", rows: [
         ["output_format", "Format", "combo-chips"],
@@ -556,20 +558,20 @@ const SECTIONS = [
 
 // Which settings each kind of route uses. A row not listed for a kind is hidden.
 const USES = {
-    auto_settings: ["gemini", "xai", "openai", "lmstudio", "custom"],
-    temperature: ["gemini", "xai", "openai", "lmstudio", "custom"],
-    top_p: ["gemini", "xai", "openai", "lmstudio", "custom"],
-    top_k: ["gemini", "lmstudio", "custom"],
-    min_p: ["lmstudio"],
-    repeat_penalty: ["lmstudio"],
-    presence_penalty: ["xai", "openai", "custom"],
-    frequency_penalty: ["xai", "openai", "custom"],
-    reasoning_effort: ["xai", "openai", "anthropic", "lmstudio", "cli", "agy"],
+    auto_settings: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
+    temperature: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
+    top_p: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
+    top_k: ["gemini", "lmstudio", "strata", "custom"],
+    min_p: ["lmstudio", "strata"],
+    repeat_penalty: ["lmstudio", "strata"],
+    presence_penalty: ["xai", "openai", "strata", "custom"],
+    frequency_penalty: ["xai", "openai", "strata", "custom"],
+    reasoning_effort: ["xai", "openai", "anthropic", "lmstudio", "strata", "cli", "agy"],
     gemini_thinking_level: ["gemini"],
     context_length: ["lmstudio"],
-    unload_after_run: ["lmstudio"],
-    stop_sequences: ["gemini", "xai", "openai", "anthropic", "custom"],
-    server_url: ["lmstudio", "custom", "xai", "openai"],
+    unload_after_run: ["lmstudio", "strata"],
+    stop_sequences: ["gemini", "xai", "openai", "anthropic", "strata", "custom"],
+    server_url: ["lmstudio", "strata", "custom", "xai", "openai"],
     enable_caching: ["gemini", "anthropic"],
     gemini_video_fps: ["gemini"],
 };
@@ -591,6 +593,12 @@ const PANEL_API = {
     // An LM Studio model with only off / on thinking (every Qwen and Gemma there) shows those two, not effort
     // depths it does not have: the sender turns low / medium / high / xhigh into "on" (llm_prompt_api_node.py).
     choices(n, name) {
+        // Strata's Qwen4 has four levels; medium is sent as high, so it is shown as high (llm_prompt_api_node.py).
+        if (name === "reasoning_effort" && kindOf(provOf(n)) === "strata") {
+            return [["off", "none", (v) => v === "none"], ["low", "low", (v) => v === "low"],
+                    ["high", "high", (v) => v === "high" || v === "medium"], ["xhigh", "xhigh", (v) => v === "xhigh"],
+                    ["profile's", "default", (v) => v === "default"]];
+        }
         if (name !== "reasoning_effort" || kindOf(provOf(n)) !== "lmstudio") return undefined;
         const opts = infoOf(n)?.lmstudio?.reasoning || [];
         if (!opts.includes("off") || !opts.includes("on") || opts.some((o) => o !== "off" && o !== "on")) return undefined;
@@ -609,7 +617,10 @@ const PANEL_API = {
             return lv === "custom" ? "Custom: the reasoning level is used as set here."
                 : `The ${lv} level sets this; changing it switches to custom.`;
         }
-        if (title === "LM Studio") return "A model you or Luna Bridge already loaded is used as it is.";
+        if (title === "Local model" && k === "strata") {
+            return "The node starts the chosen Strata profile on the run and stops it after; off keeps it for the next shots. A Strata server you started is used as it is.";
+        }
+        if (title === "Local model") return "A model you or Luna Bridge already loaded is used as it is.";
         if (title === "Connection" && k === "custom") return "Custom needs the server URL (OpenAI-compatible, …/v1).";
         return undefined;
     },
@@ -669,13 +680,15 @@ function openHelp(x, y) {
 }
 
 const HELP_HTML = `<b>Luna-LLMPromptAPI</b><br>Turns your idea into a finished prompt with a cloud model, your
-subscriptions, or LM Studio.<br><br>
+subscriptions, LM Studio or Strata.<br><br>
 <b>Providers</b>: a green dot means ready (key found, server up, CLI found).<br>
 <b>Fast</b> asks for the least reasoning the provider allows; <b>Normal</b>, <b>Quality</b> and <b>Ultra</b> ask for
 more. Each card shows what it sends for the chosen model; a dimmed card is the same as the one before it.<br><br>
 <b>↻</b> refreshes the model list. For Gemini it also re-checks every model and hides retired ones.<br>
 <b>LM Studio</b>: a stopped server is started (<code>lms server start</code>). A model this node loads is unloaded
 after the run; one you or Luna Bridge loaded stays.<br>
+<b>Strata</b>: the node starts the chosen profile on the run and stops it after (<b>Unload after the run</b> in ⚙).
+It never downloads: a profile that lacks files is refused.<br>
 <b>Audio</b> works with Gemini and Gemini (Antigravity).<br><br>
 <b>⚙</b> opens every setting; changing the reasoning there switches to <b>custom</b>, <b>reset</b> goes back.
 <b>✎ idea</b> opens a large editor (Ctrl+Enter saves, Esc cancels).`;

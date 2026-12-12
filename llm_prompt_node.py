@@ -1018,6 +1018,19 @@ def _resolve_model_settings(name_lower: str, thinking: bool = False) -> dict | N
             "min_p": 0.05, "presence_penalty": 0.0, "repetition_penalty": 1.1,
         }
 
+    # Qwen4 (Qwen4-35B-A3B, Strata's arch qwen4exp_*): its own model card, per mode (read 2026-12-12, the same
+    # values Strata's serve/qwen4_dialect.py carries). Before the Qwen 3.6 A3B branch, which would catch "a3b".
+    if "qwen4" in n:
+        if thinking:
+            return {
+                "temperature": 1.0, "top_p": 0.95, "top_k": 20,
+                "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0,
+            }
+        return {
+            "temperature": 0.7, "top_p": 0.8, "top_k": 20,
+            "min_p": 0.0, "presence_penalty": 1.5, "repetition_penalty": 1.0,
+        }
+
     # Qwen 3.6 MoE "a3b" variant ("moe": LM Studio's architecture name, qwen35moe).
     # Thinking: LM Studio's YAML, a lower temperature (0.6). Thinking off: the
     # model card's instruct values (Qwen/Qwen3.6-35B-A3B, Best Practices,

@@ -4,7 +4,7 @@ Supported providers:
   - Gemini (Google) — native API, default provider
   - Grok (xAI), OpenAI
   - Anthropic (Claude models on your API key, official SDK)
-  - LM Studio, the subscription CLIs
+  - LM Studio, Strata (local Qwen4, started and stopped by the node), the subscription CLIs
   - Custom (arbitrary OpenAI-compatible endpoint)
 
 Design principles:
@@ -22,8 +22,10 @@ Design principles:
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import http.client
+from collections import deque
 from contextlib import nullcontext
 import json
 import os
@@ -228,6 +230,18 @@ PROVIDERS = {
         "native_protocol": "lmstudio",
         "fallback_models": ["<start LM Studio's server and refresh>"],
     },
+    # Local Qwen4 through Strata (the user, 2026-12-12; Luna-Research packs-and-nodes/2026-12-12-local-engines).
+    # The models are Strata's saved run configs, STRATA_HOME\strata-<model>.json. On the run the node starts
+    # `strata serve --profile <run config> --offline` and ends that process after it (unload_after_run). It never
+    # downloads (_strata_missing_files, _STRATA_DOWNLOAD_RE). OpenAI-compatible, no key; 8093 is the study's port.
+    "Strata": {
+        "base_url": "http://127.0.0.1:8093/v1",
+        "env_var": None,
+        "needs_auth": False,
+        "live_models": True,
+        "native_protocol": "strata",
+        "fallback_models": ["<no Strata profiles: set STRATA_HOME and refresh>"],
+    },
     # ---- Subscription routes (2026-10-04: use the Max subscription instead of
     # the API, then the same for Codex and the Grok subscription CLI). Each runs the
     # vendor's own CLI headless on its stored login - the sanctioned way to use
@@ -340,6 +354,8 @@ _QUALITY_EFFORTS = {
     # LM Studio models with only off / on get "on" for the three thinking
     # levels (the sender maps it from the model's own options).
     "LM Studio": ("off", "low", "medium", "high"),
+    # Strata's four Qwen4 levels, one per card (the user, 2026-12-12): Fast = thinking off.
+    "Strata": ("off", "low", "high", "xhigh"),
     "Gemini (Antigravity)": ("low", "medium", "high", "high"),
     # The Anthropic provider, and luna_writer_api callers with their own
     # Anthropic route (the Builder copy's LLM Runner). Sent as
@@ -530,6 +546,23 @@ def _anthropic_effort(model: str, effort: str) -> str | None:
     return e
 
 
+# Strata's Qwen4 template takes off / low / high / xhigh and raises on anything else (serve/qwen4_dialect.py, 0.2.29:
+# "medium" is sent as "high"; none / off is thinking off). The node sends Strata's own word, so the log says what ran.
+_STRATA_EFFORT = {"none": "off", "off": "off", "minimal": "off", "low": "low", "medium": "high", "high": "high",
+                  "xhigh": "xhigh"}
+# Thinking budget per level (the user, 2026-12-12), sent as reasoning_budget_tokens: Strata closes the thinking there.
+# Its max_tokens counts the thinking too, so the request's max_tokens is the widget's plus the budget.
+_STRATA_THINK_BUDGET = {"low": 2048, "high": 4096, "xhigh": 8192}
+
+
+def _strata_effort(model: str, effort: str) -> str | None:
+    """Strata's word for the node's reasoning_effort; None = "default", which sends nothing (the profile's level)."""
+    e = (effort or "").lower()
+    if not e or e == "default":
+        return None
+    return _STRATA_EFFORT.get(e)
+
+
 def _request_quality_settings(provider: str, model_name: str, quality: str) -> dict | None:
     """`_quality_settings` after the senders' per-model rules: what actually goes out for this model."""
     settings = _quality_settings(provider, model_name, quality)
@@ -545,6 +578,8 @@ def _request_quality_settings(provider: str, model_name: str, quality: str) -> d
         effort = _grok_effort(model_name, effort)
     elif provider == "Anthropic":
         effort = _anthropic_effort(model_name, effort)
+    elif provider == "Strata":
+        effort = _strata_effort(model_name, effort)
     return {"reasoning_effort": effort} if effort else {}
 
 
@@ -640,6 +675,8 @@ def _fetch_models_from_server(base_url: str, api_key: str | None, native: str = 
         return []
     if native == "lmstudio":
         return [m["key"] for m in _lmstudio_models(base_url, api_key, wake=wake) if m.get("type") == "llm"]
+    if native == "strata":
+        return list(_strata_profiles())  # a file read in STRATA_HOME; Strata need not run
     if native == "anthropic":
         if not api_key:
             return []
@@ -1000,8 +1037,9 @@ def _get_models_for_provider(
         raw_models = list(cfg.get("fallback_models") or [])
 
     # Filter out non-chat models (embeddings, image-gen, TTS, etc.). LM Studio
-    # already lists only its LLMs, and local names often carry "instruct".
-    filtered = (list(raw_models) if cfg.get("native_protocol") == "lmstudio"
+    # already lists only its LLMs, and local names often carry "instruct";
+    # Strata's list is its run configs.
+    filtered = (list(raw_models) if cfg.get("native_protocol") in ("lmstudio", "strata")
                 else [m for m in raw_models if not _NON_CHAT_PATTERNS.search(m)])
     if not filtered:
         # If the filter ate everything (rare), keep the raw list so user can see something
@@ -1164,6 +1202,16 @@ def _provider_status(provider: str, server_url: str = "") -> dict:
         up = bool(_lmstudio_models(server_url or cfg["base_url"], _resolve_api_key(provider)))
         st = {"ok": up, "text": f"server up {_lmstudio_base(server_url).split('//')[-1]}" if up
               else "server not running"}
+    elif proto == "strata":
+        # No HTTP here: the dots ask every provider on each model change.
+        n = len(_strata_profiles())
+        if not _strata_cli():
+            st = {"ok": False, "text": "strata.cmd not found: set STRATA_CMD"}
+        elif not n:
+            st = {"ok": False, "text": f"no profiles in {_strata_home()}"}
+        else:
+            own = _STRATA["profile"] if _strata_own_alive() else ""
+            st = {"ok": True, "text": f"serving {own}" if own else f"{n} profile{'s' if n != 1 else ''}"}
     elif proto.endswith("_cli"):
         exe = {"claude_cli": "claude", "codex_cli": "codex", "grok_cli": "grok", "agy_cli": "agy"}[proto]
         try:
@@ -1205,6 +1253,11 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
                 badges.append(["vision", ""])
             if lm["reasoning"]:
                 badges.append(["reasoning " + " / ".join(lm["reasoning"]), "a"])
+    elif proto == "strata":
+        badges.append(["reasoning off / low / high / xhigh", "a"])
+        if _strata_own_alive() and _STRATA["profile"] == model:
+            badges.append(["loaded", ""])
+        badges.append(["local", "b"])
     elif proto == "gemini":
         if "gemma" in name:
             badges += [["vision", ""], ["no thinking control", "off"]]
@@ -1471,6 +1524,16 @@ def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
     elif provider == "Custom":
         # Unknown server — be conservative, send everything
         pass
+
+    elif provider == "Strata":
+        # Every sampling value goes out, a 0 or a 1.0 included (the user, 2026-12-12): a value left out gets Strata's
+        # own default (min_p 0 never reached it in the 2026-12-12 check, so its ~0.05 applied). Strata reads
+        # repetition_penalty. Only seed 0 (= no seed) is left out.
+        if "repeat_penalty" in p:
+            p["repetition_penalty"] = p.pop("repeat_penalty")
+        if "seed" in p and p["seed"] == 0:
+            p.pop("seed")
+        return p
 
     # Drop zero/no-op params to keep the request clean
     for k in ("top_k", "min_p"):
@@ -2802,6 +2865,398 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
 
 
 # ---------------------------------------------------------------------------
+# Strata: the local Qwen4 server, started and stopped by this node (the user,
+# 2026-12-12; Luna-Research packs-and-nodes/2026-12-12-local-engines,
+# BRIEF-strata-provider.md). From Strata 0.2.29's code:
+#   - `strata serve --profile <run config>` is the server in the foreground; it
+#     ends with its process. `strata launch --stop` stops only what `launch`
+#     started, so the node ends the serve process it started itself.
+#   - serve fetches nothing for a prepared run config but remote image URLs
+#     (the node sends data: URLs); --offline gives every child Strata's offline
+#     environment. Its download lines all begin "Downloading".
+# One server at a time: two Qwen4 servers do not fit on the card.
+# ---------------------------------------------------------------------------
+
+_STRATA_LOAD_TIMEOUT = 300.0  # seconds to the first /v1/models answer (serve took 7.3-7.7 s warm, 2026-12-12)
+_STRATA_STOP_WAIT = 30.0      # seconds the unload waits for the port to go quiet
+_STRATA_POLL = 0.5
+_STRATA_DOWNLOAD_RE = re.compile(r"\b(downloading|fetching)\b", re.IGNORECASE)
+_STRATA_LOCK = threading.RLock()
+# The server this node started: its process, job object, profile, base URL, served id and output (run).
+_STRATA: dict[str, Any] = {"proc": None, "job": None, "profile": "", "base": "", "model_id": "", "run": None}
+_ABS_PATH_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)")
+
+
+def _strata_setting(name: str) -> str:
+    """A Strata setting from the environment, else from the .env at the ComfyUI root (where the keys live)."""
+    value = (os.environ.get(name) or "").strip()
+    return value or (_load_env_file_keys().get(name) or "").strip()
+
+
+def _strata_cli() -> str | None:
+    """strata.cmd: STRATA_CMD, else strata.cmd on PATH. Never a fixed path: where Strata lives is the user's call."""
+    import shutil
+    path = _strata_setting("STRATA_CMD")
+    if path:
+        return path if Path(path).is_file() else None
+    return shutil.which("strata.cmd") or shutil.which("strata")
+
+
+def _strata_home() -> Path:
+    """STRATA_HOME, else Strata's own default (~/.strata)."""
+    home = _strata_setting("STRATA_HOME")
+    return Path(home) if home else Path.home() / ".strata"
+
+
+def _strata_env() -> dict[str, str]:
+    """Strata's environment: this process's, the STRATA_* folders from the settings, and unbuffered output (a
+    download line must reach the node at once, not when a pipe buffer fills)."""
+    env = dict(os.environ)
+    for name in ("STRATA_HOME", "STRATA_INSTALL_DIR", "STRATA_COMPONENTS_DIR"):
+        value = _strata_setting(name)
+        if value:
+            env[name] = value
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+def _strata_profiles() -> dict[str, Path]:
+    """Model name -> run config: STRATA_HOME's strata-<model>.json, Strata's saved run configs (a .json.bak copy is
+    not listed). The name is the profile's model_name and the id its server gives."""
+    try:
+        files = sorted(_strata_home().glob("strata-*.json"))
+    except OSError:
+        return {}
+    return {f.stem[len("strata-"):]: f for f in files if f.is_file()}
+
+
+def _strata_profile_cfg(name: str) -> dict:
+    """The run config of profile `name`; {} when it is missing or unreadable."""
+    path = _strata_profiles().get(name)
+    if not path:
+        return {}
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _strata_thinks(name: str, effort: str) -> bool:
+    """Does this run think? The level sent decides; "default" sends none, and then the profile's own level does
+    (Qwen4's: thinking on, effort high)."""
+    level = _strata_effort(name, effort)
+    if level:
+        return level != "off"
+    cfg = _strata_profile_cfg(name)
+    return (str(cfg.get("thinking", "on")).lower() not in ("off", "false")
+            and str(cfg.get("effort", "high")).lower() not in ("off", "none"))
+
+
+def _strata_missing_files(cfg: dict) -> list[str]:
+    """The model files a run config names that are not on this computer: Strata would fetch them, and the node
+    never lets it. Strata's own folders (cwd, the engine exes, the log, lib_dirs) are left out: Strata repairs those
+    after an update itself, and the log is written."""
+    found: list[str] = []
+
+    def walk(value, key=""):
+        if key in ("log", "cwd", "exe", "lib_dirs"):
+            return
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, k)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, key)
+        elif isinstance(value, str) and _ABS_PATH_RE.match(value):
+            found.append(value)
+    walk(cfg)
+    return [p for p in dict.fromkeys(found) if not Path(p).exists()]
+
+
+def _strata_base(base_url: str) -> str:
+    """Strata's OpenAI-style base URL (.../v1); localhost becomes 127.0.0.1, as for LM Studio."""
+    base = (base_url or PROVIDERS["Strata"]["base_url"]).strip().rstrip("/")
+    base = re.sub(r"^(https?://)localhost(?=[:/]|$)", r"\g<1>127.0.0.1", base, flags=re.I)
+    return base if base.endswith("/v1") else base + "/v1"
+
+
+def _strata_port(base: str) -> int:
+    from urllib.parse import urlsplit
+    parts = urlsplit(base)
+    if (parts.hostname or "").lower() not in ("127.0.0.1", "::1"):
+        raise RuntimeError(f"The node starts Strata on this computer: server_url must be "
+                           f"http://127.0.0.1:<port>/v1, not {base}.")
+    return parts.port or 8093
+
+
+def _strata_served(base: str, timeout: float = 3.0) -> list[str] | None:
+    """The model ids the server at `base` serves ([] = it answers with none); None when nothing answers."""
+    try:
+        with urllib.request.urlopen(base + "/models", timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+    entries = data.get("data") if isinstance(data, dict) else None
+    return [str(m["id"]) for m in entries or [] if isinstance(m, dict) and m.get("id")]
+
+
+def _strata_own_alive() -> bool:
+    proc = _STRATA["proc"]
+    return proc is not None and proc.poll() is None
+
+
+def _strata_job(proc):
+    """Put Strata's process in a Windows job object that ends everything in it when its last handle closes. That
+    handle is this process's, so the OS closes it however ComfyUI ends (a crash or a restart too) and Strata cannot
+    stay on the card; processes Strata starts later join the job. Strata's own serve/winjob.py does the same for its
+    engine. None elsewhere, or when the job cannot be made."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", _Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))  # extended limits
+                and k32.AssignProcessToJobObject(job, int(proc._handle))):
+            return job
+        k32.CloseHandle(job)
+    except Exception as e:
+        print(f"[Luna-LLMPromptAPI] Strata: no job object ({e}); if ComfyUI crashes, Strata keeps running.")
+    return None
+
+
+def _strata_close_job(job) -> None:
+    """Closing the last handle ends whatever is still in the job (Strata's server and engine)."""
+    if not job:
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(job))
+    except Exception:
+        pass
+
+
+def _strata_kill(proc) -> None:
+    """End Strata's process and every process under it (as Luna-Research's bench.py kill_tree)."""
+    if proc is None or proc.poll() is not None:
+        return
+    import subprocess
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:
+            print(f"[Luna-LLMPromptAPI] Strata: taskkill failed ({e}).")
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _strata_read(proc, run: dict) -> None:
+    """Keep Strata's last lines. A download line ends Strata at once: the node never lets one run."""
+    try:
+        for raw in proc.stdout:
+            line = str(raw).rstrip()
+            if not line:
+                continue
+            run["lines"].append(line)
+            if not run["download"] and _STRATA_DOWNLOAD_RE.search(line):
+                run["download"] = line
+                _strata_kill(proc)
+    except Exception:
+        pass
+
+
+def _strata_tail(run: dict | None, n: int = 12) -> str:
+    lines = list((run or {}).get("lines") or [])[-n:]
+    return "\n".join(lines) if lines else "(no output)"
+
+
+def _strata_download_error(name: str, line: str) -> RuntimeError:
+    return RuntimeError(
+        f"Strata began to fetch files for {name} ({line.strip()[:200]!r}), and the node stopped it at once. This "
+        f"node never downloads: prepare the model outside ComfyUI with `strata launch`, then run again.")
+
+
+def _strata_stop(wait: bool = True) -> None:
+    """End the server this node started (nothing when there is none); with wait, until its port goes quiet, so the
+    next node in the graph gets the card."""
+    with _STRATA_LOCK:
+        proc, job, base = _STRATA["proc"], _STRATA["job"], _STRATA["base"]
+        _STRATA.update(proc=None, job=None, profile="", model_id="")
+    if proc is None:
+        return
+    _strata_kill(proc)
+    _strata_close_job(job)
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
+    if wait and base:
+        deadline = time.perf_counter() + _STRATA_STOP_WAIT
+        while time.perf_counter() < deadline and _strata_served(base, timeout=1.0) is not None:
+            time.sleep(_STRATA_POLL)
+
+
+atexit.register(_strata_stop, False)  # ComfyUI closing: the job object covers a crash
+
+
+def _strata_start(name: str, path: Path, cfg: dict, base: str) -> tuple[str, float]:
+    """Start `strata serve` for profile `name` and wait for /v1/models. Returns (served model id, seconds)."""
+    exe = _strata_cli()
+    if not exe:
+        configured = _strata_setting("STRATA_CMD")
+        raise RuntimeError(
+            (f"STRATA_CMD is {configured}, which does not exist. " if configured
+             else "Strata's strata.cmd was not found. ")
+            + "Set STRATA_CMD to the path of strata.cmd (in Strata's app\\control\\bin) and STRATA_HOME to the folder "
+              f"with the strata-<model>.json profiles: in the environment, or in {_comfyui_root() / '.env'}.")
+    missing = _strata_missing_files(cfg)
+    if missing:
+        more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+        raise RuntimeError(
+            f"Strata profile {name} names files that are not on this computer: {', '.join(missing[:5])}{more}. "
+            f"Strata would download them, and this node never downloads. Prepare the model outside ComfyUI with "
+            f"`strata launch`, then run again.")
+    port = _strata_port(base)
+    import subprocess
+    cmd = [exe, "serve", "--profile", str(path), "--port", str(port), "--offline"]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    t0 = time.perf_counter()
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            env=_strata_env(), creationflags=flags, text=True, encoding="utf-8", errors="replace")
+    run: dict[str, Any] = {"lines": deque(maxlen=40), "download": ""}
+    _STRATA.update(proc=proc, job=_strata_job(proc), profile=name, base=base, model_id="", run=run)
+    reader = threading.Thread(target=_strata_read, args=(proc, run), daemon=True, name="strata-output")
+    reader.start()
+    print(f"[Luna-LLMPromptAPI] Strata: starting {name} (serve --offline, port {port}) ...")
+    want = str(cfg.get("model_name") or name)
+    while True:
+        if run["download"]:
+            _strata_stop(wait=False)
+            raise _strata_download_error(name, run["download"])
+        served = _strata_served(base, timeout=2.0)
+        if served is not None:
+            model_id = next((m for m in (want, name) if m in served), served[0] if served else want)
+            _STRATA["model_id"] = model_id
+            return model_id, time.perf_counter() - t0
+        if proc.poll() is not None:
+            reader.join(2.0)
+            if run["download"]:
+                continue
+            code = proc.returncode
+            _strata_stop(wait=False)
+            raise RuntimeError(f"Strata stopped while loading {name} (exit code {code}). Its last lines:\n"
+                               f"{_strata_tail(run)}")
+        if time.perf_counter() - t0 > _STRATA_LOAD_TIMEOUT:
+            _strata_stop(wait=False)
+            raise RuntimeError(f"Strata did not answer at {base} within {_STRATA_LOAD_TIMEOUT:.0f} s loading "
+                               f"{name}; the node stopped it. Its last lines:\n{_strata_tail(run)}")
+        time.sleep(_STRATA_POLL)
+
+
+def _strata_ensure(name: str, base: str) -> dict:
+    """Make profile `name` serve at `base`. {"model_id", "started" (this call started it), "own" (the node's
+    server), "load_s"}. A server the node did not start is used when it serves this model, and never stopped."""
+    with _STRATA_LOCK:
+        path = _strata_profiles().get(name)
+        if not path:
+            have = ", ".join(_strata_profiles()) or "none"
+            raise RuntimeError(f"Strata has no profile {name!r} in {_strata_home()} (strata-{name}.json; "
+                               f"profiles there: {have}). Set STRATA_HOME, or save the model's run config with Strata.")
+        cfg = _strata_profile_cfg(name)
+        if not cfg:
+            raise RuntimeError(f"{path} is not a readable Strata run config.")
+        if _strata_own_alive():
+            if _STRATA["profile"] == name and _STRATA["base"] == base:
+                return {"model_id": _STRATA["model_id"] or name, "started": False, "own": True}
+            print(f"[Luna-LLMPromptAPI] Strata: stopping {_STRATA['profile']} to load {name}.")
+            _strata_stop()
+        elif _STRATA["proc"] is not None:
+            _strata_stop(wait=False)  # the node's server ended by itself: forget it
+        served = _strata_served(base)
+        if served is not None:
+            want = str(cfg.get("model_name") or name)
+            hit = next((m for m in (want, name) if m in served), None)
+            if hit:
+                return {"model_id": hit, "started": False, "own": False}
+            raise RuntimeError(f"A server this node did not start answers at {base} with "
+                               f"{', '.join(served) or 'no model'}, not {name}. Stop it, or set server_url to a "
+                               f"free port.")
+        model_id, secs = _strata_start(name, path, cfg, base)
+        return {"model_id": model_id, "started": True, "own": True, "load_s": secs}
+
+
+def _send_strata(base_url: str, model: str, messages: list[dict], sampling: dict, output_format: str,
+                 stop_sequences: list[str], timeout: float, reasoning_effort: str, unload_after_run: bool) -> str:
+    """A Strata write: load the profile (or use the server that is up), write through its OpenAI-compatible chat,
+    unload. unload_after_run ends the node's own server, whichever of its runs started it (the last shot of a
+    batch frees the card), and also when the write fails; a server the node did not start is never stopped."""
+    base = _strata_base(base_url)
+    up = _strata_ensure(model, base)
+    effort = _strata_effort(model, reasoning_effort)
+    budget = _STRATA_THINK_BUDGET.get(effort or "")
+    sampling = dict(sampling)
+    extra: dict[str, Any] = {}
+    if budget:
+        extra["reasoning_budget_tokens"] = budget
+        sampling["max_tokens"] = int(sampling.get("max_tokens") or 4096) + budget
+    unloaded = False
+    try:
+        raw = _send_chat_completion(
+            provider="Strata", base_url=base, api_key=None, model=up["model_id"], messages=messages,
+            sampling=sampling, output_format=output_format, stop_sequences=stop_sequences, timeout=timeout,
+            extra_body=extra or None, reasoning_effort=effort or "default")
+    finally:
+        if up["own"] and unload_after_run:
+            _strata_stop()
+            unloaded = True
+    state = ("unloaded" if unloaded else "loaded by this run, kept" if up["started"]
+             else "loaded by this node, kept" if up["own"] else "already running, kept")
+    load_s = up.get("load_s")
+    print(f"[Luna-LLMPromptAPI] Strata | {up['model_id']} | reasoning={effort or 'profile default'}"
+          + (f", budget {budget}" if budget else "") + (f" | load {load_s:.1f}s" if load_s else "") + f" | {state}")
+    _note_run(load_s=round(load_s, 1) if load_s else None, model_state=state, level=effort or "profile default")
+    if not raw.strip():
+        st = _run_stats()
+        raise RuntimeError(
+            f"Strata returned no prompt: {up['model_id']} wrote {st.get('tokens_out')} tokens "
+            f"({st.get('reasoning_tokens') or 0} of them thinking) and stopped ({st.get('finish') or 'no reason'}) "
+            f"before the answer. Thinking at {effort or 'the profile level'}"
+            + (f" has a {budget}-token budget" if budget else " has no budget")
+            + f", and the request allowed {sampling.get('max_tokens')} tokens in all. Use a lower level (Fast = "
+              f"thinking off), or raise Max answer length in the settings.")
+    return raw
+
+
+# ---------------------------------------------------------------------------
 # The writer core (shared by the node and luna_writer_api)
 # ---------------------------------------------------------------------------
 
@@ -2958,8 +3413,9 @@ def write_prompt_api(
     sampling setting) is not used here. disable_thinking is accepted and unused, as on the
     node. quality: a level from QUALITY_OPTIONS sets the reasoning level over the widgets;
     "custom" (the default here, so luna_writer_api callers are unchanged) keeps them.
-    Figures of the run land in _run_stats() for the node face. min_p, repeat_penalty,
-    context_length and unload_after_run are LM Studio's. audio: a ComfyUI AUDIO dict, or a list
+    Figures of the run land in _run_stats() for the node face. min_p, repeat_penalty and
+    unload_after_run are LM Studio's and Strata's; context_length is LM Studio's (a Strata
+    profile carries its own). audio: a ComfyUI AUDIO dict, or a list
     of AUDIO dicts and (label, AUDIO dict) pairs (_audio_parts; the node's `refs` sounds, each
     sent right after its label), for the routes in AUDIO_PROTOCOLS only. labelled_images:
     (label, base64 PNG) pairs (the node's `refs` pictures and clip stills), sent after images_b64,
@@ -3005,14 +3461,19 @@ def write_prompt_api(
             # key does not name it (melody1437-26b-a4b is gemma4).
             family += " " + _lmstudio_arch(_resolve_base_url(provider, server_url),
                                            _resolve_api_key(provider), model_name)
+        elif cfg.get("native_protocol") == "strata":
+            # The card's set for the mode that runs (the effort sent, else the profile's own); the profile's
+            # arch (qwen4exp_q4_lite) names the family when its name does not.
+            thinking_on = _strata_thinks(model_name, reasoning_effort)
+            family += " " + str(_strata_profile_cfg(model_name).get("arch") or "").lower()
         resolved = _resolve_model_settings(family, thinking=thinking_on)
         if resolved:
             temperature = resolved["temperature"]
             top_p = resolved["top_p"]
             top_k = resolved["top_k"]
             presence_penalty = resolved["presence_penalty"]
-            # min_p / repetition_penalty: only LM Studio takes them (every
-            # cloud provider rejects both), so only its sender reads them.
+            # min_p / repetition_penalty: only LM Studio and Strata take them
+            # (every cloud provider rejects both), so only their senders read them.
             min_p = resolved.get("min_p", min_p)
             repeat_penalty = resolved.get("repetition_penalty", repeat_penalty)
             print(
@@ -3218,6 +3679,12 @@ def write_prompt_api(
             sampling={**sampling, "min_p": float(min_p), "repeat_penalty": float(repeat_penalty)},
             timeout=float(timeout_seconds), reasoning_effort=reasoning_effort,
             context_length=int(context_length), unload_after_run=bool(unload_after_run))
+    elif _cli == "strata":
+        raw = _send_strata(
+            base_url=base_url, model=model_name, messages=messages,
+            sampling={**sampling, "min_p": float(min_p), "repeat_penalty": float(repeat_penalty)},
+            output_format=output_format, stop_sequences=stops, timeout=float(timeout_seconds),
+            reasoning_effort=reasoning_effort, unload_after_run=bool(unload_after_run))
     elif cfg.get("native_protocol") == "gemini":
         # Caching: create or reuse a cached content resource for the stable prefix
         cache_name: str | None = None
@@ -3353,13 +3820,13 @@ class LLMPromptAPINode(io.ComfyNode):
             category="Luna-LLM-Tools",
             description=(
                 "Prompt writing with cloud models (Gemini, Grok, OpenAI, Anthropic Claude), local models through "
-                "LM Studio, your subscriptions (Claude Max, Codex, SuperGrok, Gemini via "
+                "LM Studio or Strata, your subscriptions (Claude Max, Codex, SuperGrok, Gemini via "
                 "Antigravity) or any OpenAI-compatible server. Outputs positive / negative."
             ),
             inputs=[
                 # ===== BASIC =====
                 io.Combo.Input("provider", options=providers, default=default_provider,
-                               tooltip="Which backend to call. Gemini / Grok / OpenAI / Anthropic = cloud APIs (need an API key in an env var or a .env at the ComfyUI root; Anthropic reads ANTHROPIC_API_KEY and spends your API credit, not the Claude Max subscription). LM Studio = local models through LM Studio's server (127.0.0.1:1234). Claude (Max), Codex (ChatGPT), Grok (SuperGrok), Gemini (Antigravity) = your subscriptions through their CLIs. Custom = any OpenAI-compatible endpoint (set server_url)."),
+                               tooltip="Which backend to call. Gemini / Grok / OpenAI / Anthropic = cloud APIs (need an API key in an env var or a .env at the ComfyUI root; Anthropic reads ANTHROPIC_API_KEY and spends your API credit, not the Claude Max subscription). LM Studio = local models through LM Studio's server (127.0.0.1:1234). Strata = local Qwen4 through Strata: the node starts the chosen profile on the run and stops it after (STRATA_CMD and STRATA_HOME in the environment or the .env; it never downloads). Claude (Max), Codex (ChatGPT), Grok (SuperGrok), Gemini (Antigravity) = your subscriptions through their CLIs. Custom = any OpenAI-compatible endpoint (set server_url)."),
                 io.Combo.Input("model_name", options=model_options,
                                tooltip="Available models. Gemini fetches your account's accessible models. Grok shows the curated list (no /models endpoint). Refreshes when the provider changes."),
                 io.String.Input("server_url", default="",
@@ -3420,7 +3887,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("auto_settings", default=True, advanced=True,
                                  tooltip="ON = the node sets temperature / top_p / top_k / presence_penalty to the official values for the chosen model family, every run, ignoring the sliders above. Gemma 4: 1.0 / 0.95 / 64. Qwen 3 instruct: 0.7 / 0.8 / 20. Qwen-VL: 0.7 / 0.9 / 20. Gemini, Grok and OpenAI have no published table - for those the sliders are used as-is and the console says so. OFF = your slider values always."),
                 io.Combo.Input("reasoning_effort", options=["none", "low", "medium", "high", "xhigh", "default"], default="low", advanced=True,
-                               tooltip="GROK 4.3 to 4.7 / 4.20-multi-agent, OPENAI GPT-5.6 and ANTHROPIC (Claude) only; ignored by Gemini and everything else.\n\nGROK (xAI and SuperGrok): low / medium / high / xhigh. 'low' is the floor and the right pick for prompt writing; 'none' is sent as 'low', and turns thinking off only on grok-4.3 (xAI). 'xhigh' needs grok-4.6+; on 4.5 it is 'high'. 'default' sends NOTHING and xAI picks 'high' (4.3: 'low'). At low and medium the node also tells Grok to think briefly, because 4.6 and 4.7 otherwise rewrite the prompt many times in their thinking. High took 2 to 4 minutes on grok-4.7.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
+                               tooltip="GROK 4.3 to 4.7 / 4.20-multi-agent, OPENAI GPT-5.6, ANTHROPIC (Claude), STRATA and the local and subscription routes; ignored by Gemini and Custom.\n\nSTRATA (Qwen4): none = thinking off, low, high (medium is sent as high), xhigh; thinking budget 2048 / 4096 / 8192 tokens, added on top of max_tokens. 'default' sends nothing and the profile's own level runs (high).\n\nGROK (xAI and SuperGrok): low / medium / high / xhigh. 'low' is the floor and the right pick for prompt writing; 'none' is sent as 'low', and turns thinking off only on grok-4.3 (xAI). 'xhigh' needs grok-4.6+; on 4.5 it is 'high'. 'default' sends NOTHING and xAI picks 'high' (4.3: 'low'). At low and medium the node also tells Grok to think briefly, because 4.6 and 4.7 otherwise rewrite the prompt many times in their thinking. High took 2 to 4 minutes on grok-4.7.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
 
                 # ===== Optional connections =====
                 io.String.Input("style", optional=True, force_input=True,
@@ -3453,17 +3920,18 @@ class LLMPromptAPINode(io.ComfyNode):
                                        "fast = the lowest (Gemini minimal or low, OpenAI none, Grok low). "
                                        "normal / quality / ultra = more reasoning, slower. "
                                        "custom = use reasoning_effort and gemini_thinking_level as set. "
+                                       "Strata: off / low / high / xhigh, each with a thinking budget. "
                                        "Gemma and Custom servers have no reasoning control."),
                 # LM Studio only (2026-10-12). Cloud providers reject min_p and
                 # repeat penalties, so only the LM Studio route sends them.
                 io.Float.Input("min_p", default=0.0, min=0.0, max=1.0, step=0.01, advanced=True,
-                               tooltip="LM Studio only. Minimum token probability. Overridden when auto_settings is ON and the model family is known."),
+                               tooltip="LM Studio and Strata only (Strata always gets it, 0 included). Minimum token probability. Overridden when auto_settings is ON and the model family is known."),
                 io.Float.Input("repeat_penalty", default=1.0, min=1.0, max=2.0, step=0.01, advanced=True,
-                               tooltip="LM Studio only. 1.0 = off. Overridden when auto_settings is ON and the model family is known."),
+                               tooltip="LM Studio and Strata only. 1.0 = off. Overridden when auto_settings is ON and the model family is known."),
                 io.Int.Input("context_length", default=8192, min=0, max=262144, step=1024, advanced=True,
                              tooltip="LM Studio only: the context to load a model with when this node loads it. 0 = the model's LM Studio default. A model that is already loaded (by you or Luna Bridge) is used as it is - a different value would make LM Studio load a second copy."),
                 io.Boolean.Input("unload_after_run", default=True, advanced=True,
-                                 tooltip="LM Studio only. ON = unload the model after the run, but only if this run loaded it. A model that was already loaded stays loaded."),
+                                 tooltip="LM Studio and Strata. Strata: ON = stop the Strata server this node started after the run (the card is free again); OFF = keep it loaded for the next shots. A Strata server you started is never stopped. LM Studio: ON = unload the model after the run, but only if this run loaded it. A model that was already loaded stays loaded."),
                 # Added last (2026-11-16): a socket-only input, so saved widget positions are unchanged.
                 io.String.Input("asset_brief", optional=True, force_input=True,
                                 tooltip="The asset_brief from Luna-H3-AssetLoader, Luna-H3-RefsOut or Luna-ImageLoader: each "

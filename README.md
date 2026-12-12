@@ -1,7 +1,7 @@
 # Luna-LLM-Tools
 
 - The LLM, prompt and API-generator nodes of the Luna packs, 16 in one pack: a local GGUF prompt writer, a prompt writer
-  for cloud, LM Studio and subscription models, a style library, dataset-caption nodes, and image and video generators
+  for cloud, LM Studio, Strata and subscription models, a style library, dataset-caption nodes, and image and video generators
   for GPT Image, Gemini and Grok.
 - Every node's id is its display name, and every node sits in the category `Luna-LLM-Tools`.
 - Each node has an (i) help button on its title bar, built from the node's own description and tooltips, and a chevron
@@ -30,7 +30,7 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - **Luna-LLMPrompt**: Writes prompts with a local GGUF model (llama-cpp); reads `refs` from Luna-ImageLoader,
   Luna-H3-AssetLoader or Luna-H3-RefsOut; turns your @image1, @video1, @audio1 into the target model's tags. `fps`
   (optional, last): the frame rate of the `video` frames, unwired 24.
-- **Luna-LLMPromptAPI**: Writes prompts with cloud, LM Studio or subscription models; reads the same `refs` and turns @ names
+- **Luna-LLMPromptAPI**: Writes prompts with cloud, LM Studio, Strata or subscription models; reads the same `refs` and turns @ names
   into tags too. Subscriptions (Claude Max, ChatGPT, SuperGrok, Gemini) need the vendor's CLI installed and signed in
   once, no key: [Using a subscription](docs/README-LLM_Prompt.md#providers).
 - Both writers send `refs` pictures each at its own size after `Image N (role, WxH)`, and each clip as 4 stills (first and
