@@ -1,0 +1,35 @@
+"""Krea 2 Character Sheet preset (2026-12-13): listed by the writers, and it carries the user's fixed sheet rules.
+
+The rules are the user's, given after eight failed Lisa sheets: one seamless white or very light grey background, no
+dividers, no complexion, square shoulders and a direct look, a tight close-up, a side profile as the fourth view, and
+everything about the person (clothes, accessories, traits) from the user, with a gender-neutral base layer otherwise.
+"""
+
+import unittest
+
+import _comfy
+
+TITLE = "Krea 2 Character Sheet"
+
+
+class Krea2CharacterSheetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.presets = _comfy.load("llm_prompt_node").load_system_prompts()
+
+    def test_listed(self):
+        self.assertIn(TITLE, self.presets)
+
+    def test_fixed_rules_present(self):
+        text = self.presets[TITLE]
+        for rule in ("side profile", "seamless", "no borders", "square to the lens", "collarbones", "skin tone",
+                     "A realistic image, a character reference sheet", "form-fitting sleeveless top", "barefoot"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+    def test_no_frontmatter_in_text(self):
+        self.assertFalse(self.presets[TITLE].startswith("---"))
+
+
+if __name__ == "__main__":
+    unittest.main()
