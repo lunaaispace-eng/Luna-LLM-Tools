@@ -55,6 +55,11 @@ class Krea2CharacterSheetTest(unittest.TestCase):
         self.assertNotIn("her hair falling down her back", text)
         self.assertIn("always a realistic photograph", text)
 
+    def test_side_and_back_keep_the_garments(self):
+        # The user, 2026-12-13: Krea redrew straps from behind (wide at the front, strapless or thin at the back).
+        # Side and back views hold the same garments: the two view rules and the worked example's side and back views.
+        self.assertGreaterEqual(self.presets[TITLE].count("the same garments, their straps and cut unchanged"), 4)
+
     def test_no_frontmatter_in_text(self):
         self.assertFalse(self.presets[TITLE].startswith("---"))
 
