@@ -36,8 +36,9 @@ class Krea2CharacterSheetTest(unittest.TestCase):
     def test_character_named(self):
         # The user, 2026-12-13: the sheet names the character, as the user wrote the name.
         text = self.presets[TITLE]
-        self.assertIn("of Lisa, one woman, in", text)
-        self.assertNotIn("Never write an ordinary first name", text)
+        # Simplified the same day: the person word, then the name or trigger as written ("a woman lisavx").
+        self.assertIn("character reference sheet of a woman lisavx in", text)
+        self.assertNotIn("one woman", text)
 
     def test_no_frontmatter_in_text(self):
         self.assertFalse(self.presets[TITLE].startswith("---"))
