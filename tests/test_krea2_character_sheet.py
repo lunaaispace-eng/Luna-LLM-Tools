@@ -40,6 +40,21 @@ class Krea2CharacterSheetTest(unittest.TestCase):
         self.assertIn("character reference sheet of a woman lisavx in", text)
         self.assertNotIn("one woman", text)
 
+    def test_safety_section_present(self):
+        text = self.presets[TITLE]
+        for rule in ("## Safety", "under 18", "clothed in every view"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, text)
+
+    def test_adds_nothing_about_the_person(self):
+        # Review 2026-12-13: what the user gives is kept (an age, a skin tone), nothing is invented, no barefoot added
+        # to a named outfit, no hair placement in the worked example, a style changes nothing.
+        text = self.presets[TITLE]
+        self.assertIn("Never invent", text)
+        self.assertNotIn("Clothing given without footwear", text)
+        self.assertNotIn("her hair falling down her back", text)
+        self.assertIn("always a realistic photograph", text)
+
     def test_no_frontmatter_in_text(self):
         self.assertFalse(self.presets[TITLE].startswith("---"))
 
