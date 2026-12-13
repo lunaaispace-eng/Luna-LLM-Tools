@@ -28,10 +28,16 @@ class Krea2CharacterSheetTest(unittest.TestCase):
                 self.assertIn(rule, text)
 
     def test_trigger_word_kept(self):
-        # The user writes the LoRA trigger ("lisavx") into the prompt; a plain first name stays out (2026-12-13).
+        # The user writes the LoRA trigger ("lisavx") into the prompt (2026-12-13).
         text = self.presets[TITLE]
         self.assertIn("trigger word", text)
         self.assertIn("lisavx", text)
+
+    def test_character_named(self):
+        # The user, 2026-12-13: the sheet names the character, as the user wrote the name.
+        text = self.presets[TITLE]
+        self.assertIn("of Lisa, one woman, in", text)
+        self.assertNotIn("Never write an ordinary first name", text)
 
     def test_no_frontmatter_in_text(self):
         self.assertFalse(self.presets[TITLE].startswith("---"))
