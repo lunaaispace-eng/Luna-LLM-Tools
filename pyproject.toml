@@ -1,7 +1,7 @@
 [project]
 name = "luna-llm-tools"
 description = "Luna LLM and API nodes for ComfyUI: local and API prompt writing, style library, captioning, GPT Image, Gemini and Grok image/video."
-version = "1.0.1"
+version = "1.0.2"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 # The same list as requirements.txt.
