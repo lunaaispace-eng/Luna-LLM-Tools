@@ -32,6 +32,8 @@ import numpy as np
 import torch
 from PIL import Image
 
+from .luna_safe_io import check_public_url, open_public, require_media
+from urllib.parse import urlsplit
 from .api_refs import (REFS_TIP_NONE, at_replace, place_refs, refs_not_sent, refs_tip, seconds_duration,
                        seconds_tip)
 
@@ -193,19 +195,25 @@ def _get(path: str, key: str, timeout: float = 60.0) -> dict:
 def _download_bytes(url: str, key: str | None = None, timeout: float = 300.0) -> bytes:
     """Download an asset URL. xAI's CDN 403s the default urllib User-Agent, so
     send a browser-like UA; if still forbidden, retry with the Bearer key."""
+    # The link comes back from the provider, not from the user: https only, a public host only, and the key goes
+    # only to an x.ai host (Registry flags ssrf / credential-exfiltration, design 2026-12-14 rules 1-2).
+    check_public_url(url, https_only=True)
+    host = (urlsplit(url).hostname or "").lower()
+    key_ok = host == "x.ai" or host.endswith(".x.ai")
+
     def _attempt(with_auth: bool) -> bytes:
         req = urllib.request.Request(url, method="GET")
         req.add_header("User-Agent", "Mozilla/5.0 (ComfyUI Luna-LLM-Tools Grok node)")
         req.add_header("Accept", "*/*")
         if with_auth and key:
             req.add_header("Authorization", f"Bearer {key}")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_public(req, timeout, https_only=True) as resp:
             return resp.read()
 
     try:
         return _attempt(False)
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403) and key:
+        if e.code in (401, 403) and key and key_ok:
             return _attempt(True)
         raise
 
@@ -265,7 +273,7 @@ def _video_to_data_uri(video) -> str:
     if hasattr(src, "read"):
         raw = src.read()
     else:
-        raw = Path(str(src)).read_bytes()
+        raw = Path(require_media(src, ("video",))).read_bytes()
     if len(raw) > 50 * 1024 * 1024:
         raise ValueError(f"Video size ({len(raw)/1024/1024:.1f}MB) exceeds xAI's 50MB limit.")
     b64 = base64.b64encode(raw).decode("utf-8")

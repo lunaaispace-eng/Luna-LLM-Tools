@@ -31,6 +31,8 @@ from PIL import Image, ImageOps
 
 from comfy_api.latest import io
 
+from .luna_safe_io import is_inside, media_kind, require_bare_name, require_media
+
 _IMG_EXTS_DEFAULT = ".png,.jpg,.jpeg,.webp,.bmp,.tiff"
 
 
@@ -48,10 +50,13 @@ def _list_images(directory: str, extensions: str, sort: str) -> list[str]:
         if not e:
             continue
         exts.add(e if e.startswith(".") else "." + e)
+    # Only pictures, whatever the extensions box says, and nothing that is a link out of the folder.
     files = [
         n for n in os.listdir(directory)
         if os.path.isfile(os.path.join(directory, n))
         and os.path.splitext(n)[1].lower() in exts
+        and media_kind(n) == "image"
+        and is_inside(os.path.join(directory, n), directory)
     ]
     if sort == "date":
         files.sort(key=lambda n: os.path.getmtime(os.path.join(directory, n)))
@@ -67,7 +72,7 @@ def _load_image_tensor(path: str, max_side: int = 0) -> torch.Tensor:
     aspect). Captioning does not need full resolution and smaller = far fewer
     vision tokens = much faster local inference. Originals on disk are untouched.
     """
-    img = Image.open(path)
+    img = Image.open(require_media(path, ("image",)))
     img = ImageOps.exif_transpose(img)  # honor camera/EXIF orientation
     img = img.convert("RGB")
     if max_side and max_side > 0:
@@ -223,6 +228,7 @@ class SaveCaption(io.ComfyNode):
         if not directory or not filename:
             # Happens on the ALL DONE / empty run — nothing to write.
             return io.NodeOutput("")
+        require_bare_name(filename)  # never a folder part: `..\x` would write outside `directory`
         try:
             os.makedirs(directory, exist_ok=True)
         except Exception as e:
