@@ -114,5 +114,99 @@ class MediaPathTest(unittest.TestCase):
             self.assertFalse(self.m.is_inside(os.path.join(root, "..", "x.png"), root))
 
 
+class RebindAndRedirectTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _comfy.load("luna_safe_io")
+
+    def test_dns_rebinding_to_loopback_is_refused_at_connect(self):
+        import http.server
+        import threading
+
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(1)
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        real = socket.getaddrinfo
+        calls = []
+
+        def rebinding(host, p, *a, **k):
+            if host != "rebind.example":
+                return real(host, p, *a, **k)
+            calls.append(host)
+            addr = "93.184.216.34" if len(calls) == 1 else "127.0.0.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (addr, p or 0))]
+        try:
+            with mock.patch("socket.getaddrinfo", rebinding), \
+                 mock.patch("urllib.request.getproxies", return_value={}):
+                # the first (public) answer passes the pre-check; the connect then lands on 127.0.0.1
+                with self.assertRaises(RuntimeError):
+                    self.m.open_public(urllib.request.Request(f"http://rebind.example:{port}/x"), 5)
+            self.assertEqual(hits, [])
+            self.assertGreaterEqual(len(calls), 2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_redirect_refuses_other_schemes_and_http_when_https_only(self):
+        req = urllib.request.Request("https://cdn.example/a")
+        with mock.patch("socket.getaddrinfo", _gai("93.184.216.34")):
+            for new, https_only in (("ftp://cdn.example/a", False), ("file:///C:/x", False),
+                                    ("http://cdn.example/a", True)):
+                with self.subTest(new=new), self.assertRaises(RuntimeError):
+                    self.m.PublicRedirectHandler(https_only=https_only).redirect_request(req, None, 302, "F", {}, new)
+
+    def test_authorization_does_not_follow_a_redirect(self):
+        req = urllib.request.Request("https://vidgen.x.ai/a.mp4")
+        req.add_unredirected_header("Authorization", "Bearer KEY")
+        with mock.patch("socket.getaddrinfo", _gai("93.184.216.34")):
+            new = self.m.PublicRedirectHandler(https_only=True).redirect_request(
+                req, None, 302, "F", {}, "https://storage.elsewhere.example/a.mp4")
+        self.assertIsNone(new.get_header("Authorization"))
+
+
+class NamesAndUncTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _comfy.load("luna_safe_io")
+
+    def test_colon_in_a_name_by_platform(self):
+        import posixpath
+        with mock.patch.object(self.m, "_NT", False), mock.patch("os.path.splitdrive", posixpath.splitdrive):
+            self.assertEqual(self.m.require_bare_name("a:b"), "a:b")
+            for bad in ("../a", "a/b", "..", "a\\b"):
+                with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                    self.m.require_bare_name(bad)
+        with mock.patch.object(self.m, "_NT", True):
+            for bad in ("a:b", "C:a", "a.txt:stream"):
+                with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                    self.m.require_bare_name(bad)
+        with mock.patch.object(self.m, "_NT", False), mock.patch("os.path.splitdrive", lambda s: (s[:2], s[2:]) if s[1:2] == ":" else ("", s)):
+            with self.assertRaises(RuntimeError):
+                self.m.require_bare_name("C:a")
+
+    def test_unc_paths_refused(self):
+        for p in ("\\\\server\\share\\a.png", "//server/share/a.png", "\\\\?\\UNC\\server\\share\\a.png",
+                  "\\\\.\\pipe\\x.png", "\\\\?\\C:\\a.png"):
+            with self.subTest(p=p):
+                with self.assertRaises(RuntimeError) as cm:
+                    self.m.require_media(p, ("image",))
+                self.assertIn(p, str(cm.exception))
+                with self.assertRaises(RuntimeError):
+                    self.m.refuse_unc(p)
+        self.assertEqual(self.m.require_media("C:\\x\\a.png", ("image",)), "C:\\x\\a.png")
+
+
 if __name__ == "__main__":
     unittest.main()

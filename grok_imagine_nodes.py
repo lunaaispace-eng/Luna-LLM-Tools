@@ -164,7 +164,7 @@ def _request(method: str, path: str, key: str, payload: dict | None, timeout: fl
     url = XAI_BASE_URL + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Authorization", f"Bearer {key}")
+    req.add_unredirected_header("Authorization", f"Bearer {key}")
     req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -206,7 +206,8 @@ def _download_bytes(url: str, key: str | None = None, timeout: float = 300.0) ->
         req.add_header("User-Agent", "Mozilla/5.0 (ComfyUI Luna-LLM-Tools Grok node)")
         req.add_header("Accept", "*/*")
         if with_auth and key:
-            req.add_header("Authorization", f"Bearer {key}")
+            # unredirected: urllib copies add_header headers onto a redirected request, this one stays here.
+            req.add_unredirected_header("Authorization", f"Bearer {key}")
         with open_public(req, timeout, https_only=True) as resp:
             return resp.read()
 

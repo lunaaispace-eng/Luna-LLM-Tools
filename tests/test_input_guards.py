@@ -74,6 +74,27 @@ class GrokDownloadTest(unittest.TestCase):
             self.assertEqual(seen, [None, "Bearer KEY"] if retried else [None])
 
 
+class GrokKeyRedirectTest(unittest.TestCase):
+    def test_key_does_not_follow_a_redirect_off_xai(self):
+        import urllib.error
+        safe = _comfy.load("luna_safe_io")
+        m = _comfy.load("grok_imagine_nodes")
+        reqs = []
+
+        def op(req, timeout):
+            reqs.append(req)
+            if len(reqs) == 1:
+                raise urllib.error.HTTPError(req.full_url, 403, "no", {}, None)
+            return FakeResp(b"V")
+        with mock.patch("socket.getaddrinfo", _public), mock.patch.object(safe, "_open", op):
+            m._download_bytes("https://vidgen.x.ai/a.mp4", "KEY")
+        self.assertEqual(reqs[1].get_header("Authorization"), "Bearer KEY")
+        with mock.patch("socket.getaddrinfo", _public):
+            new = safe.PublicRedirectHandler(https_only=True).redirect_request(
+                reqs[1], None, 302, "F", {}, "https://storage.elsewhere.example/a.mp4")
+        self.assertIsNone(new.get_header("Authorization"))
+
+
 class GrokVideoReadTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -142,6 +163,22 @@ class DatasetCaptionTest(unittest.TestCase):
             self.assertEqual(list(Path(d).rglob("evil*")), [])
             out = self.m.SaveCaption.execute(caption="hi", filename="a", directory=str(root), ext="txt", overwrite="overwrite")
             self.assertEqual((root / "a.txt").read_text(), "hi")
+
+
+class UncAtNodesTest(unittest.TestCase):
+    def test_unc_folder_and_video_refused_before_the_disk(self):
+        m = _comfy.load("dataset_caption_nodes")
+        gk = _comfy.load("grok_imagine_nodes")
+        unc = "\\\\server\\share\\set"
+        with mock.patch("os.path.isdir") as isdir, mock.patch("os.makedirs") as mk:
+            with self.assertRaises(RuntimeError):
+                m._list_images(unc, ".png", "name")
+            with self.assertRaises(RuntimeError):
+                m.SaveCaption.execute(caption="x", filename="a", directory=unc, ext="txt", overwrite="overwrite")
+            isdir.assert_not_called()
+            mk.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            gk._video_to_data_uri(GrokVideoReadTest.Vid("//server/share/c.mp4"))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ from PIL import Image, ImageOps
 
 from comfy_api.latest import io
 
-from .luna_safe_io import is_inside, media_kind, require_bare_name, require_media
+from .luna_safe_io import is_inside, media_kind, refuse_unc, require_bare_name, require_media
 
 _IMG_EXTS_DEFAULT = ".png,.jpg,.jpeg,.webp,.bmp,.tiff"
 
@@ -42,6 +42,8 @@ def _natural_key(name: str):
 
 
 def _list_images(directory: str, extensions: str, sort: str) -> list[str]:
+    if directory:
+        refuse_unc(directory)
     if not directory or not os.path.isdir(directory):
         return []
     exts = set()
@@ -228,6 +230,7 @@ class SaveCaption(io.ComfyNode):
         if not directory or not filename:
             # Happens on the ALL DONE / empty run — nothing to write.
             return io.NodeOutput("")
+        refuse_unc(directory)
         require_bare_name(filename)  # never a folder part: `..\x` would write outside `directory`
         try:
             os.makedirs(directory, exist_ok=True)

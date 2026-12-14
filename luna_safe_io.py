@@ -9,6 +9,7 @@ Holds no node and is not registered. Plain standard library.
   mimetypes lookup as ComfyUI's `folder_paths.filter_files_content_types`).
 - `require_bare_name` / `is_inside`: a name that belongs to a folder stays inside it.
 """
+import http.client
 import ipaddress
 import mimetypes
 import os
@@ -24,6 +25,16 @@ _EXTRA = {
     "flac": "audio", "wav": "audio", "mp3": "audio", "ogg": "audio", "m4a": "audio", "opus": "audio", "aac": "audio",
 }
 _KINDS = ("image", "video", "audio")
+_NT = os.name == "nt"
+
+
+def refuse_unc(path) -> str:
+    """The path, unless it is a network path (\\\\server, //server, \\\\?\\UNC, \\\\.\\): Windows would connect
+    over SMB when it is opened, and can hand over the user's credentials. Checked before anything touches the disk."""
+    s = str(path or "").strip()
+    if s.startswith(("\\\\", "//")):
+        raise RuntimeError(f"{path}: network (UNC) paths are refused; use a path on a local drive.")
+    return str(path)
 
 
 def media_kind(path) -> str | None:
@@ -41,6 +52,7 @@ def media_kind(path) -> str | None:
 
 def require_media(path, kinds) -> str:
     """The path itself when it is one of `kinds` (a tuple of image / video / audio), else a RuntimeError naming it."""
+    refuse_unc(path)
     if media_kind(path) not in tuple(kinds):
         raise RuntimeError(f"{path}: this node opens only {' / '.join(kinds)} files (by their extension), "
                            f"so it will not read that file.")
@@ -50,7 +62,8 @@ def require_media(path, kinds) -> str:
 def require_bare_name(name) -> str:
     """A file name with no folder part (no separators, no `..`, no drive)."""
     s = str(name or "")
-    if (not s or s in (".", "..") or "/" in s or "\\" in s or ":" in s or os.path.basename(s) != s
+    colon = ":" in s and (_NT or bool(os.path.splitdrive(s)[0]))  # a drive, or a stream name on Windows
+    if (not s or s in (".", "..") or "/" in s or "\\" in s or colon
             or os.sep in s or (os.altsep and os.altsep in s)):
         raise RuntimeError(f"{s!r} is not a plain file name (no folders, no '..'); it is refused.")
     return s
@@ -97,6 +110,42 @@ def check_public_url(url: str, https_only: bool = False) -> str:
     return str(url).strip()
 
 
+def _peer_public(sock) -> bool:
+    return _global(sock.getpeername()[0])
+
+
+def _proxied() -> bool:
+    return bool(urllib.request.getproxies())
+
+
+class _PublicHTTPConnection(http.client.HTTPConnection):
+    """Checks the address actually connected to (urllib resolves the host again at connect: DNS rebinding)."""
+
+    def connect(self):
+        super().connect()
+        if not _proxied() and not _peer_public(self.sock):
+            self.close()
+            raise RuntimeError(f"Refused link: {self.host} connected to a non-public address.")
+
+
+class _PublicHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        if not _proxied() and not _peer_public(self.sock):
+            self.close()
+            raise RuntimeError(f"Refused link: {self.host} connected to a non-public address.")
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTPConnection, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPSConnection, req)
+
+
 class PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only when its target passes `check_public_url` too."""
 
@@ -109,7 +158,8 @@ class PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _open(req, timeout):
-    opener = urllib.request.build_opener(PublicRedirectHandler(https_only=getattr(req, "_luna_https_only", False)))
+    opener = urllib.request.build_opener(PublicRedirectHandler(https_only=getattr(req, "_luna_https_only", False)),
+                                         _PublicHTTPHandler, _PublicHTTPSHandler)
     return opener.open(req, timeout=timeout)
 
 
