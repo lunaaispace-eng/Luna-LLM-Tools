@@ -1480,9 +1480,11 @@ _diagnose_env_keys()
 
 
 def _resolve_base_url(provider: str, custom_url: str = "") -> str:
-    if custom_url and custom_url.strip():
-        return custom_url.strip().rstrip("/")
     cfg = PROVIDERS.get(provider, {})
+    # A provider that needs a key gets that key only at its own address: the Server URL is ignored for it
+    # (Registry flag credential-exfiltration; design 2026-12-14 rule 1). Keyed off the flag, not a name list.
+    if custom_url and custom_url.strip() and not cfg.get("needs_auth"):
+        return custom_url.strip().rstrip("/")
     return str(cfg.get("base_url") or "").rstrip("/")
 
 
@@ -3575,6 +3577,8 @@ def write_prompt_api(
             )
 
     base_url = _resolve_base_url(provider, server_url)
+    if cfg.get("needs_auth") and (server_url or "").strip():
+        print(f"[Luna-LLMPromptAPI] server_url ignored for {provider}: its key goes only to {base_url}")
     # Keys are NEVER passed via node widgets — read only from env / .env
     resolved_key = _resolve_api_key(provider)
     if cfg.get("needs_auth") and not resolved_key:
@@ -3918,7 +3922,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Combo.Input("model_name", options=model_options,
                                tooltip="Available models. Gemini fetches your account's accessible models. Grok shows the curated list (no /models endpoint). Refreshes when the provider changes."),
                 io.String.Input("server_url", default="",
-                                tooltip="Override the provider's default URL. Required for the Custom provider. Leave empty to use the provider default."),
+                                tooltip="Server address for LM Studio, Strata and Custom. Cloud providers always use their own address, so your key goes only there."),
                 io.Combo.Input("model_filter", options=["all", "text only", "vision", "multimodal"], default="all",
                                tooltip="Filter the model dropdown by capability. 'vision' shows models that accept images. 'multimodal' shows models accepting multiple input types."),
                 io.Combo.Input("system_prompt", options=[*prompt_names, *PRESET_ALIASES], default=prompt_names[0],

@@ -569,7 +569,7 @@ const USES = {
     context_length: ["lmstudio"],
     unload_after_run: ["lmstudio", "strata"],
     stop_sequences: ["gemini", "xai", "openai", "anthropic", "strata", "custom"],
-    server_url: ["lmstudio", "strata", "custom", "xai", "openai"],
+    server_url: ["lmstudio", "strata", "custom"],
     enable_caching: ["gemini", "anthropic"],
     gemini_video_fps: ["gemini"],
 };

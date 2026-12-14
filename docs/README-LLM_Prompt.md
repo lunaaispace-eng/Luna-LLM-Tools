@@ -451,6 +451,8 @@ ComfyUI/custom_nodes/Luna-LLM-Tools/.env
 
 API-specific controls (in ⚙, shown per provider) include:
 
+`server_url` shows only for LM Studio, Strata and Custom. Cloud providers (Gemini, Vertex, Grok, OpenAI, Anthropic) always use their own address, so your key goes only there.
+
 ```text
 quality
 reasoning_effort
