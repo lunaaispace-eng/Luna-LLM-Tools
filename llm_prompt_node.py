@@ -1690,7 +1690,8 @@ class _LLMRunner:
     # VRAM cleanup (same as QwenVL-Mod)
     # ------------------------------------------------------------------
 
-    def clear(self):
+    def clear(self, comfy_models: bool = True):
+        """Free this runner's model. ``comfy_models=False`` leaves ComfyUI's own models alone."""
         if self.chat_handler is not None:
             try:
                 if hasattr(self.chat_handler, 'close'):
@@ -1717,7 +1718,8 @@ class _LLMRunner:
 
         # Let ComfyUI's model manager release its own VRAM too, so unloading here
         # cooperates with the rest of the graph instead of fighting it.
-        _comfy_unload_caches()
+        if comfy_models:
+            _comfy_unload_caches()
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()

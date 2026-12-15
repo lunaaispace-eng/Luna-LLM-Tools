@@ -49,19 +49,53 @@ class WriterApiTest(unittest.TestCase):
 
     def test_unload_gguf_clears_runner(self):
         runner = self.node._RUNNER
-        calls = []
-        held = []
+        calls, held = [], []
 
-        def fake_clear():
-            calls.append(1)
+        def fake_clear(comfy_models=True):
+            calls.append(comfy_models)
             held.append(self.node._RUNNER_LOCK.locked())
             runner.llm = None
         with mock.patch.object(runner, "llm", object()), mock.patch.object(runner, "clear", fake_clear):
             self.assertTrue(self.api.unload_gguf())
-        self.assertEqual((calls, held), ([1], [True]), "cleared once, under the runner lock")
+        self.assertEqual((calls, held), ([False], [True]), "cleared once, under the lock, ComfyUI part off")
         self.assertFalse(self.node._RUNNER_LOCK.locked())
-        with mock.patch.object(runner, "llm", None), mock.patch.object(runner, "clear", fake_clear):
-            self.assertFalse(self.api.unload_gguf(), "nothing was loaded")
+
+    def test_unload_gguf_noop_when_nothing_loaded(self):
+        runner = self.node._RUNNER
+        with mock.patch.object(runner, "llm", None), mock.patch.object(runner, "clear") as clear, \
+                mock.patch.object(self.node, "_comfy_unload_caches") as comfy:
+            self.assertFalse(self.api.unload_gguf())
+        clear.assert_not_called()
+        comfy.assert_not_called()
+        self.assertFalse(self.node._RUNNER_LOCK.locked())
+
+    def test_unload_gguf_never_unloads_comfy_models(self):
+        runner = self.node._RUNNER
+        llm = mock.Mock()
+        with mock.patch.object(runner, "llm", llm), mock.patch.object(runner, "chat_handler", None), \
+                mock.patch.object(self.node, "_comfy_unload_caches") as comfy:
+            self.assertTrue(self.api.unload_gguf())
+            self.assertIsNone(runner.llm)
+        llm.close.assert_called_once()
+        comfy.assert_not_called()
+        # clear() keeps its old behaviour for its existing callers
+        with mock.patch.object(self.node, "_comfy_unload_caches") as comfy:
+            runner.clear()
+        comfy.assert_called_once()
+
+    def test_unload_gguf_skips_when_lock_held(self):
+        runner = self.node._RUNNER
+        with mock.patch.object(runner, "llm", object()), mock.patch.object(runner, "clear") as clear:
+            self.node._RUNNER_LOCK.acquire()
+            try:
+                result = []
+                t = threading.Thread(target=lambda: result.append(self.api.unload_gguf(lock_wait=0.05)))
+                t.start()
+                t.join(5)
+            finally:
+                self.node._RUNNER_LOCK.release()
+        self.assertEqual(result, [False])
+        clear.assert_not_called()
 
     def test_quality_settings_are_the_api_nodes_own(self):
         self.assertEqual(self.api.quality_levels(), ["fast", "normal", "quality", "ultra"])

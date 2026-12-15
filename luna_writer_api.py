@@ -112,14 +112,21 @@ def write_gguf(*, model: str, request: str, context: str, images: list[tuple[str
         lock.release()
 
 
-def unload_gguf() -> bool:
-    """Free the GGUF model (and its VRAM) now. Clears the shared runner under ``_RUNNER_LOCK``, waiting for a
-    write or graph run that holds it. True when a model was loaded."""
+def unload_gguf(lock_wait: float = 2.0) -> bool:
+    """Free the writer's own GGUF model and its VRAM now; ComfyUI's models are not touched. Returns False and does
+    nothing when no model is loaded, or when a graph run holds ``_RUNNER_LOCK`` past ``lock_wait`` (that run owns
+    the model now). True when a model was loaded and freed."""
     node = _node()
-    with node._RUNNER_LOCK:
-        loaded = node._RUNNER.llm is not None
-        node._RUNNER.clear()
-    return loaded
+    lock = node._RUNNER_LOCK
+    if not lock.acquire(timeout=max(0.0, float(lock_wait))):
+        return False
+    try:
+        if node._RUNNER.llm is None:
+            return False
+        node._RUNNER.clear(comfy_models=False)
+        return True
+    finally:
+        lock.release()
 
 
 def cli_providers() -> dict[str, list[str]]:
