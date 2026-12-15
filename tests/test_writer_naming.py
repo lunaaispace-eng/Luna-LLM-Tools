@@ -264,7 +264,7 @@ class StudioContractTest(unittest.TestCase):
         cls.wapi = _comfy.load("luna_writer_api")
 
     def test_version(self):
-        self.assertEqual(self.wapi.API_VERSION, 3)
+        self.assertEqual(self.wapi.API_VERSION, 4)
 
     def test_write_api_sends_and_returns_the_at_name_as_is(self):
         rec = _Recorder("[POSITIVE]\nSwap @image1\n[NEGATIVE]\nblur")

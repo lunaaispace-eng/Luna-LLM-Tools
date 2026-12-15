@@ -9,7 +9,7 @@ Thin wrappers over the nodes' own functions — no behaviour of their own. The G
 """
 from __future__ import annotations
 
-API_VERSION = 3  # 3: quality_settings(), quality_levels()
+API_VERSION = 4  # 3: quality_settings(), quality_levels(); 4: unload_gguf()
 
 
 class WriterBusy(RuntimeError):
@@ -110,6 +110,16 @@ def write_gguf(*, model: str, request: str, context: str, images: list[tuple[str
             return node._RUNNER.generate(**kwargs)
     finally:
         lock.release()
+
+
+def unload_gguf() -> bool:
+    """Free the GGUF model (and its VRAM) now. Clears the shared runner under ``_RUNNER_LOCK``, waiting for a
+    write or graph run that holds it. True when a model was loaded."""
+    node = _node()
+    with node._RUNNER_LOCK:
+        loaded = node._RUNNER.llm is not None
+        node._RUNNER.clear()
+    return loaded
 
 
 def cli_providers() -> dict[str, list[str]]:

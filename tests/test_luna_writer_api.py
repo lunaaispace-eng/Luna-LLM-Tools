@@ -45,7 +45,23 @@ class WriterApiTest(unittest.TestCase):
         return out, seen
 
     def test_version(self):
-        self.assertEqual(self.api.API_VERSION, 3)
+        self.assertEqual(self.api.API_VERSION, 4)
+
+    def test_unload_gguf_clears_runner(self):
+        runner = self.node._RUNNER
+        calls = []
+        held = []
+
+        def fake_clear():
+            calls.append(1)
+            held.append(self.node._RUNNER_LOCK.locked())
+            runner.llm = None
+        with mock.patch.object(runner, "llm", object()), mock.patch.object(runner, "clear", fake_clear):
+            self.assertTrue(self.api.unload_gguf())
+        self.assertEqual((calls, held), ([1], [True]), "cleared once, under the runner lock")
+        self.assertFalse(self.node._RUNNER_LOCK.locked())
+        with mock.patch.object(runner, "llm", None), mock.patch.object(runner, "clear", fake_clear):
+            self.assertFalse(self.api.unload_gguf(), "nothing was loaded")
 
     def test_quality_settings_are_the_api_nodes_own(self):
         self.assertEqual(self.api.quality_levels(), ["fast", "normal", "quality", "ultra"])
