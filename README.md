@@ -42,7 +42,8 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - **Luna-LoadImageForCaption**: Loads the next uncaptioned image in a folder, one per run.
 - **Luna-SaveCaption**: Writes the caption as a text file next to the image.
 - **Luna-GPTImage**: GPT Image generate and edit with your OpenAI API key.
-- **Luna-GeminiImage**: Gemini image generate and edit with your API key.
+- **Luna-GeminiImage**: Gemini image generate and edit with your API key (Gemini, or Vertex with `VERTEX_API_KEY`);
+  Nano Banana 3 up to 8K.
 - **Luna-GeminiOmniVideo**: Gemini Omni video: make, edit and extend, with your API key.
 - **Luna-GrokImage**: Grok image generation with your API key.
 - **Luna-GrokImageEdit**: Grok image edit with your API key.

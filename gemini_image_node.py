@@ -70,7 +70,7 @@ _BASE_RATIOS = ASPECT_RATIOS[1:11]
 _EXTENDED_RATIOS = ASPECT_RATIOS[1:]
 
 # Uppercase K is mandatory — the API rejects "1k".
-IMAGE_SIZES = ["auto", "0.5K", "1K", "2K", "4K"]
+IMAGE_SIZES = ["auto", "0.5K", "1K", "2K", "4K", "8K"]  # 8K: Nano Banana 3 only (model page, read 2026-12-16)
 
 # NO person_generation widget on purpose. types.ImageConfig accepts the field
 # and the SDK docstring does NOT mark it Vertex-only (unlike output_mime_type,
@@ -103,6 +103,7 @@ RESPONSE_MODES = ["image + text", "image only", "text only"]
 
 # Used only when ListModels can't be reached. Only models Google still serves (deprecations page, read 2026-12-04).
 FALLBACK_IMAGE_MODELS = [
+    "gemini-nano-banana-3",
     "gemini-3-pro-image",
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-image",
@@ -113,6 +114,7 @@ FALLBACK_IMAGE_MODELS = [
 # Preference order for model="auto" — best first. Nano Banana 2.1 is the current
 # generation; 3.1 Flash Image is the previous one (image-generation page).
 AUTO_PREFERENCE = [
+    "gemini-nano-banana-3",
     "gemini-3-pro-image",
     "gemini-nano-banana-2.1",
     "gemini-3.1-flash-image",
@@ -145,6 +147,15 @@ def _retired(model: str, today: str | None = None) -> str | None:
 #   thinking  : "level" = thinking_level supported, "always" = on, can't tune,
 #               None = no thinking (sending a thinking_config errors)
 CAPS = {
+    # GA 2026-12-08 (changelog and model page, read 2026-12-16): no 0.5K; 8K; thinking minimal / medium / high,
+    # default medium, cannot be turned off; the four long ratios too.
+    "gemini-nano-banana-3": {
+        "label": "Nano Banana 3",
+        "sizes": ["1K", "2K", "4K", "8K"], "max_refs": 14, "thinking": "level",
+        "levels": ["minimal", "medium", "high"], "ratios": _EXTENDED_RATIOS,
+        # Live 2026-12-16 on Vertex: HTTP 400 "temperature is not supported for this model", then the same for seed.
+        "sampling": False,
+    },
     "gemini-3-pro-image": {
         "label": "Nano Banana Pro",
         "sizes": ["1K", "2K", "4K"], "max_refs": 14, "thinking": "always",
@@ -201,6 +212,51 @@ MODEL_CACHE_TTL = 24 * 3600  # seconds
 # is undocumented for them. The header form works for both key types.
 LIST_MODELS_URL = ("https://generativelanguage.googleapis.com/v1beta/models"
                    "?pageSize=1000")
+
+
+# On Vertex (VERTEX_API_KEY, the SDK's express client = the projectless URL) there is no ListModels: a fixed list.
+# Nano Banana 3 answered there (probe 2026-12-16); Nano Banana 2.1 is not served on the projectless URL (404,
+# 2026-11-07, Luna-Studio `luna_imaging/providers/gemini.py` NOT_ON_VERTEX).
+VERTEX_IMAGE_MODELS = [
+    "gemini-nano-banana-3",
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-image",
+    "gemini-3.1-flash-lite-image",
+    "gemini-2.5-flash-image",
+]
+
+
+def _route() -> tuple[str, str]:
+    """("gemini", key) with a Gemini key (it wins, as before), else ("vertex", key) with VERTEX_API_KEY, else ("", "")."""
+    key = _resolve_api_key("Gemini", "")
+    if key:
+        return "gemini", key
+    key = _resolve_api_key("Gemini (Vertex)", "")
+    if key:
+        return "vertex", key
+    return "", ""
+
+
+def _make_client(genai, types, route: str, key: str, timeout):
+    """The SDK client: Vertex's express client on the Vertex route (as the writer's "Gemini (Vertex)"), else the
+    Gemini API client."""
+    opts = types.HttpOptions(timeout=int(timeout) * 1000)  # ms
+    if route == "vertex":
+        return genai.Client(vertexai=True, api_key=key, http_options=opts)
+    return genai.Client(api_key=key, http_options=opts)
+
+
+def _k(size: str) -> float:
+    try:
+        return float(size.upper().rstrip("K"))
+    except ValueError:
+        return 0.0
+
+
+def _clamp_down(size: str, sizes: list[str]) -> str:
+    """The largest supported size at or below `size`, else the smallest (a 0.5K draft never becomes 8K)."""
+    below = [s for s in sizes if _k(s) <= _k(size)]
+    return max(below, key=_k) if below else min(sizes, key=_k)
 
 
 def _caps_for(model: str) -> dict:
@@ -262,11 +318,13 @@ def _write_cache(models: list[str]) -> None:
 def _available_models(force: bool = False) -> list[str]:
     """Cached-with-TTL live model list. Never raises — falls back to the
     hardcoded list so the node still loads with no network / no key."""
+    route, key = _route()
+    if route == "vertex":
+        return list(VERTEX_IMAGE_MODELS)
     cached, fetched_at = _read_cache()
     fresh = cached and (time.time() - fetched_at) < MODEL_CACHE_TTL
     if fresh and not force:
         return cached
-    key = _resolve_api_key("Gemini", "")
     if key:
         try:
             live = _fetch_image_models(key)
@@ -386,8 +444,8 @@ class GeminiImageNode(io.ComfyNode):
             category="Luna-LLM-Tools",
             description=(
                 "Google Gemini image generation and editing with your own "
-                "GEMINI_API_KEY (no ComfyUI credits, no proxy). Model list is "
-                "queried live from your key. Handles multimodal responses — "
+                "GEMINI_API_KEY, or on Vertex with VERTEX_API_KEY (no ComfyUI credits, no proxy). Model list is "
+                "queried live from a Gemini key; on Vertex it is a fixed list. Handles multimodal responses — "
                 "final images, interim 'thought' images and text come out on "
                 "separate outputs."
             ),
@@ -404,7 +462,7 @@ class GeminiImageNode(io.ComfyNode):
                 io.Combo.Input(
                     "model", options=model_options, default="auto",
                     tooltip="Live list from ListModels on your key, cached 24h. "
-                            "'auto' picks the best installed: 3 Pro Image > Nano Banana "
+                            "'auto' picks the best installed: Nano Banana 3 > 3 Pro Image > Nano Banana "
                             "2.1 > 3.1 Flash Image > 3.1 Flash Lite > 2.5 Flash Image "
                             "(shuts down 2027-03-15). A shut-down model a saved workflow "
                             "names runs on its replacement, with a note."),
@@ -536,7 +594,7 @@ class GeminiImageNode(io.ComfyNode):
         if resolution != "auto":
             size = resolution
             if size not in caps["sizes"]:
-                fallback = caps["sizes"][-1]
+                fallback = _clamp_down(size, caps["sizes"])
                 notes.append(f"{model} does not accept {size} - clamped to {fallback}")
                 size = fallback
             # "0.5K" is the label; the API takes "512" (HTTP 400 on "0.5K", TESTED 2026-10-05).
@@ -544,13 +602,14 @@ class GeminiImageNode(io.ComfyNode):
         # person_generation deliberately never sent — Vertex-only, see the note
         # at the top of this file.
 
-        cfg_kwargs = {
-            "response_modalities": modalities,
-            "temperature": float(temperature),
-            "top_p": float(top_p),
-            "top_k": int(top_k),
-            "seed": int(seed),
-        }
+        cfg_kwargs = {"response_modalities": modalities}
+        if caps.get("sampling", True):
+            cfg_kwargs.update(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k), seed=int(seed))
+        else:
+            if (float(temperature), float(top_p), int(top_k)) != (1.0, 0.95, 64):
+                notes.append(f"{model} sets its own sampling - temperature, top_p and top_k not sent")
+            if int(seed) != 0:
+                notes.append(f"{model} takes no seed - seed not sent")
         if img_kwargs:
             cfg_kwargs["image_config"] = types.ImageConfig(**img_kwargs)
         if safety == "block_none":
@@ -653,17 +712,19 @@ class GeminiImageNode(io.ComfyNode):
                 "google-genai SDK not installed. Run:\n"
                 "    python_embeded\\python.exe -m pip install google-genai")
 
-        api_key = _resolve_api_key("Gemini", "")
+        route, api_key = _route()
         if not api_key:
             env_path = _comfyui_root() / ".env"
             raise RuntimeError(
                 "No Gemini API key found. Either:\n"
-                "  1. Set GEMINI_API_KEY (or GOOGLE_API_KEY) before launching ComfyUI, or\n"
+                "  1. Set GEMINI_API_KEY (or GOOGLE_API_KEY), or VERTEX_API_KEY for Vertex, before launching ComfyUI, or\n"
                 f"  2. Add this line to {env_path}:\n"
-                "       GEMINI_API_KEY=your_key_here\n"
+                "       GEMINI_API_KEY=your_key_here   (or VERTEX_API_KEY=...)\n"
                 "The key is read only from env/.env — never stored in the workflow.")
 
         notes: list[str] = []
+        if route == "vertex":
+            notes.append("route: Vertex (VERTEX_API_KEY)")
         models = _available_models(force=bool(refresh_models))
         if refresh_models:
             notes.append(f"model list refreshed ({len(models)} image models)")
@@ -696,10 +757,7 @@ class GeminiImageNode(io.ComfyNode):
                                    bool(include_thought_images), safety, notes)
         contents = cls._build_contents(types, prompt, refs, caps, notes)
 
-        client = genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(timeout=int(timeout) * 1000),  # ms
-        )
+        client = _make_client(genai, types, route, api_key, timeout)
 
         all_finals, all_thoughts, all_texts = [], [], []
         started = time.time()
