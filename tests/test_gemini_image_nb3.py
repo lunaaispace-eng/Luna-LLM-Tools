@@ -85,5 +85,24 @@ class NanoBanana3NodeTest(unittest.TestCase):
         self.assertEqual(made.get("api_key"), "g-key")
 
 
+class SizeClampTest(unittest.TestCase):
+    """Review 2026-12-16: a size a model does not take is clamped DOWN (largest at or below it, else the smallest),
+    so a 0.5K draft on Nano Banana 3 is 1K at $0.0336, not 8K at $0.3402."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.t = NanoBanana3NodeTest
+        cls.t.setUpClass()
+
+    def test_half_k_on_nb3_is_1k(self):
+        cfg, notes = self.t.config(self.t, NB3, resolution="0.5K")
+        self.assertEqual(cfg.image_config.image_size, "1K")
+        self.assertEqual(notes, [f"{NB3} does not accept 0.5K - clamped to 1K"])
+
+    def test_8k_on_pro_is_4k(self):
+        cfg, _ = self.t.config(self.t, "gemini-3-pro-image", resolution="8K")
+        self.assertEqual(cfg.image_config.image_size, "4K")
+
+
 if __name__ == "__main__":
     unittest.main()

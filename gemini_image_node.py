@@ -244,6 +244,19 @@ def _make_client(genai, types, route: str, key: str, timeout):
     return genai.Client(api_key=key, http_options=opts)
 
 
+def _k(size: str) -> float:
+    try:
+        return float(size.upper().rstrip("K"))
+    except ValueError:
+        return 0.0
+
+
+def _clamp_down(size: str, sizes: list[str]) -> str:
+    """The largest supported size at or below `size`, else the smallest (a 0.5K draft never becomes 8K)."""
+    below = [s for s in sizes if _k(s) <= _k(size)]
+    return max(below, key=_k) if below else min(sizes, key=_k)
+
+
 def _caps_for(model: str) -> dict:
     """Longest-prefix capability lookup, so `-preview` suffixes inherit."""
     best, best_len = DEFAULT_CAPS, -1
@@ -579,7 +592,7 @@ class GeminiImageNode(io.ComfyNode):
         if resolution != "auto":
             size = resolution
             if size not in caps["sizes"]:
-                fallback = caps["sizes"][-1]
+                fallback = _clamp_down(size, caps["sizes"])
                 notes.append(f"{model} does not accept {size} - clamped to {fallback}")
                 size = fallback
             # "0.5K" is the label; the API takes "512" (HTTP 400 on "0.5K", TESTED 2026-10-05).
