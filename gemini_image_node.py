@@ -153,6 +153,8 @@ CAPS = {
         "label": "Nano Banana 3",
         "sizes": ["1K", "2K", "4K", "8K"], "max_refs": 14, "thinking": "level",
         "levels": ["minimal", "medium", "high"], "ratios": _EXTENDED_RATIOS,
+        # Live 2026-12-16 on Vertex: HTTP 400 "temperature is not supported for this model".
+        "sampling": False,
     },
     "gemini-3-pro-image": {
         "label": "Nano Banana Pro",
@@ -602,11 +604,12 @@ class GeminiImageNode(io.ComfyNode):
 
         cfg_kwargs = {
             "response_modalities": modalities,
-            "temperature": float(temperature),
-            "top_p": float(top_p),
-            "top_k": int(top_k),
             "seed": int(seed),
         }
+        if caps.get("sampling", True):
+            cfg_kwargs.update(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k))
+        elif (float(temperature), float(top_p), int(top_k)) != (1.0, 0.95, 64):
+            notes.append(f"{model} sets its own sampling - temperature, top_p and top_k not sent")
         if img_kwargs:
             cfg_kwargs["image_config"] = types.ImageConfig(**img_kwargs)
         if safety == "block_none":

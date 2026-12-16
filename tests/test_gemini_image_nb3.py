@@ -42,6 +42,20 @@ class NanoBanana3NodeTest(unittest.TestCase):
         self.assertEqual((cfg.image_config.image_size, cfg.image_config.aspect_ratio), ("8K", "16:9"))
         self.assertEqual(notes, [])
 
+    def test_nb3_gets_no_sampling(self):
+        # Live 2026-12-16 on Vertex: HTTP 400 "temperature is not supported for this model".
+        cfg, notes = self.config(NB3, "16:9", "1K")
+        self.assertEqual((cfg.temperature, cfg.top_p, cfg.top_k), (None, None, None))
+        self.assertEqual(notes, [])
+        cfg2, _ = self.config("gemini-3-pro-image", "16:9", "1K")
+        self.assertEqual((cfg2.temperature, cfg2.top_p, cfg2.top_k), (1.0, 0.95, 64))
+
+    def test_nb3_says_when_changed_sampling_is_not_sent(self):
+        notes = []
+        self.g.GeminiImageNode._build_config(self.types, NB3, self.g._caps_for(NB3), "16:9", "1K", 0.4, 0.95, 64, 0, "",
+                                             "auto", "image only", False, "google_default", notes)
+        self.assertTrue(any("temperature" in n and "not sent" in n for n in notes))
+
     def test_auto_prefers_nb3(self):
         self.assertEqual(self.g._pick_auto(["gemini-3-pro-image", NB3, "gemini-nano-banana-2.1"]), NB3)
         self.assertEqual(self.g.FALLBACK_IMAGE_MODELS[0], NB3)
