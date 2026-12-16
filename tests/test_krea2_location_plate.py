@@ -47,6 +47,39 @@ class Krea2LocationPlateTest(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertIsNone(re.search(rf"\b{word}\b", example))
 
+    def test_light_sources_only_when_named(self):
+        # Review 2026-12-16: "lamps the user names or the place needs" let a writer add lanterns or torches to a night
+        # place, and the video model makes those flames.
+        text = self.presets[TITLE]
+        self.assertNotIn("or the place needs", text)
+        self.assertIn("lamps, lanterns, torches", text)
+        self.assertIn("falls from outside the frame", text)
+
+    def test_light_shows_where_it_lands(self):
+        # Review 2026-12-16: "a soft shaft falling" teaches a visible beam, which comes with dust or haze in the air.
+        self.assertIn("never as beams or rays in the air", self.presets[TITLE])
+        example = self._example().lower()
+        self.assertNotIn("shaft", example)
+        self.assertIsNone(re.search(r"\brays?\b", example))
+
+    def test_output_never_names_the_task(self):
+        # The spec: the word "plate" never in the output (Krea could draw a dish); nor the task's other labels.
+        self.assertIn('Never write "plate", "location plate", "reference" or "video" in the prompt', self.presets[TITLE])
+
+    def test_user_viewpoint_replaces_only_what_it_names(self):
+        # Review 2026-12-16: a user's position must not drop "wide" and "eye level", and a view that looks up or down
+        # must not be told "a level camera".
+        text = self.presets[TITLE]
+        self.assertIn("replaces only what it names", text)
+        self.assertIn('drops "a level camera"', text)
+
+    def test_style_is_ignored(self):
+        # Ruling 2026-12-16: the saved Krea workflow carries a fashion style at strength 1; like the Character Sheet,
+        # the plate ignores the style.
+        text = self.presets[TITLE]
+        self.assertIn("it is ignored", text)
+        self.assertNotIn("may set the palette", text)
+
     def test_no_frontmatter_in_text(self):
         self.assertFalse(self.presets[TITLE].startswith("---"))
 
