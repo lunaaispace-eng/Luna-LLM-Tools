@@ -1,0 +1,146 @@
+{
+  "VidTypeShortFilm": {
+    "name": "Short Film",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Short Film. A story told in scenes, with a beginning, a turn and an end. Characters act and speak; every scene moves the story one step. Native sound: dialogue, room sound, a sparse score."
+  },
+  "VidTypeMusicVideo": {
+    "name": "Music Video",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Music Video. The film is cut to a song. Scenes alternate performance (the artist singing or playing) and a visual thread (a story, a mood or a place). Scene changes fall on the song's section changes. No spoken dialogue. When a song is supplied it is the soundtrack (sound: external); otherwise describe the music in every scene."
+  },
+  "VidTypeAction": {
+    "name": "Action Video",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Action Video. Movement is the content: a pursuit, a fight, a stunt, a sport. Clear geography first, then physical beats that escalate, a peak, and a release. Native sound: impacts, breath, a driving score."
+  },
+  "VidTypePresenter": {
+    "name": "Presenter Video",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Presenter Video. One person speaks straight to the viewer through the lens. Each scene is one point of the talk: the presenter says it, the film cuts to what they are talking about, then back to them. Native sound: clear speech, room tone, light music or none."
+  },
+  "VidTypeExplainer": {
+    "name": "Explainer Video",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Explainer Video. Shows how something works, step by step: the problem, the parts, the process, the result. Each scene is one step, shown in close shots of hands and objects doing it. A narrator in voiceover or a presenter on screen; calm, clear pacing; on-screen text only when the request gives it."
+  },
+  "VidTypeAnimated": {
+    "name": "Animated Video",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Animated Video. The same film grammar in an animated medium: take the medium from the request (3D CG, 2D hand-drawn, claymation, stop-motion) and state it as the style token at every shot. Clear poses, readable silhouettes, expressive faces; the world is designed, not photographed."
+  },
+  "VidTypeCommercial": {
+    "name": "Commercial",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Commercial. Sells one product or idea in a short arc: the need, the product in hand, the product in use, the result on a face, the hero shot of the product alone. Polished light, close detail, a confident score."
+  },
+  "VidTypeDocumentary": {
+    "name": "Documentary",
+    "category": "1 · Video Type",
+    "subcategory": "Video Type",
+    "content": "VIDEO TYPE — Documentary. Real people and places, observed: the subject at work or in their life, details of hands and tools, a line in their own voice. Available light, a handheld camera, natural sound."
+  },
+  "CamBalanced": {
+    "name": "Balanced Cinematic",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Balanced Cinematic. Each scene opens on a wide or medium-wide shot that shows the space, then moves to medium shots and close-ups for the key moment. The shot size changes at every cut (wide, medium, close); never two push-ins in a row. Moves: slow tracking, gentle push-in, pull-out, pedestal up, held static frames. 2–3 cuts per scene, cut on a movement or on a look."
+  },
+  "CamPresenter": {
+    "name": "Static Presenter",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Static Presenter. Locked-off camera at eye level; medium shot of the presenter on a third of the frame, looking into the lens. At the end of a sentence, cut to a medium close-up or to a cutaway of the thing discussed, then back. 1–2 cuts per scene; no camera movement except a very slow push-in on the key line."
+  },
+  "CamHandheld": {
+    "name": "Handheld Close",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Handheld Close. Shoulder-held camera with a slight sway; medium close-ups and close-ups on a long lens with shallow focus. The camera follows the subject and reframes a moment late. Cut on action; jump in closer on the same axis for emphasis. 3–4 cuts per scene."
+  },
+  "CamFastEnergetic": {
+    "name": "Fast Energetic",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Fast Energetic. A big change of scale and angle at every cut: low wide, close-up, overhead, tracking. Fast moves: tracking at fast speed, whip pans, quick push-ins. Shots of 1–2 seconds, 4–6 cuts per scene, cut on the beat or on an impact."
+  },
+  "CamQuietDramatic": {
+    "name": "Quiet Dramatic",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Quiet Dramatic. Stillness and negative space: held static frames, very slow push-ins, shadows and silhouettes. Shots of 4–6 seconds, 1–2 cuts per scene, cut on a look or a breath."
+  },
+  "CamActionTracking": {
+    "name": "Action Tracking",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Action Tracking. One wide shot first to show where everyone is. Then the camera moves with the action: tracking beside the subject at fast speed, low angles for jumps and landings, close-ups on impacts. Screen direction held across every cut. 3–5 cuts per scene, cut on the impact or the landing."
+  },
+  "CamDialogue": {
+    "name": "Dialogue Coverage",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — Dialogue Coverage. A two-shot to place the people, then over-the-shoulder shots and singles at eye level, moving closer as the conversation matters more. Cut on the line or on the reaction; keep both people on the same sides of the frame. Static frames or slow push-ins, 2–4 cuts per scene."
+  },
+  "CamOneTake": {
+    "name": "One Continuous Take",
+    "category": "2 · Camera & Cuts",
+    "subcategory": "Camera & Cuts",
+    "content": "CAMERA & CUTS — One Continuous Take. No cuts inside scenes, and every scene carries into the next (overlap 39), so the whole film is one camera move. The camera travels with steady tracking, arcs and pedestal moves; the framing changes because the camera moves and the people move toward it."
+  },
+  "PerfNatural": {
+    "name": "Natural Screen Acting",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Natural Screen Acting. Grounded, observed behaviour: relaxed posture, motivated gestures, attentive eyes, small brow and jaw changes, natural blinking. Movement at normal speed. People listen as much as they speak; emotion shows in the face and hands, never stated."
+  },
+  "PerfPresenter": {
+    "name": "Presenter to Camera",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Presenter to Camera. Eye contact with the lens, open posture, shoulders square to the camera. Clear mouth shapes for speech, a nod or an open hand on the key point, a short smile at the end of a line. Gestures small and on the words."
+  },
+  "PerfSinging": {
+    "name": "Singing Performance",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Singing Performance. The performer sings with visible breath and clear mouth shapes; brows and eyes change with the phrase, lowered on quiet lines, lifted on the high notes. The body moves with the rhythm; on an instrument, the hands play in time."
+  },
+  "PerfPhysical": {
+    "name": "Physical Action",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Physical Action. Fast, committed movement with weight: push-off and landing, the body leaning into runs and strikes, hands gripping hard. Faces show effort: set jaw, open breath, eyes on the target. Every action has a reaction: a stumble, a recovery, a breath."
+  },
+  "PerfRestrained": {
+    "name": "Restrained Drama",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Restrained Drama. Small, controlled movement and long held looks. Feeling shows in a tightening jaw, a swallow, a hand that stops. Slow pace, a pause before each line, stillness as the strongest choice."
+  },
+  "PerfExpressive": {
+    "name": "Expressive",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Expressive. Big, readable emotion: wide eyes, open mouth, full-body gestures, turns and reaches that fill the frame. Faster rhythm, each pose held for a beat at the peak of the movement."
+  },
+  "PerfDance": {
+    "name": "Dance & Rhythm",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — Dance & Rhythm. Bodies move on the beat: steps, turns and arm lines, hair and clothes moving with the rhythm, accents on the strong beats. Faces engaged, turned toward the camera on the big moments."
+  },
+  "PerfNoPerformers": {
+    "name": "No Performers",
+    "category": "3 · Performance & Action",
+    "subcategory": "Performance & Action",
+    "content": "PERFORMANCE & ACTION — No Performers. Nobody acts on camera: the action is objects, places, weather and machines, with hands at most. Movement comes from the world (light changing, water, wind, a mechanism working) and from the camera."
+  }
+}
