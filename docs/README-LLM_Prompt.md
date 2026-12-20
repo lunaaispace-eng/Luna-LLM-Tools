@@ -703,6 +703,7 @@ image_edit.md
 Krea2_Architect.md
 Krea2_Character_Sheet.md
 Krea2_Location_Plate.md
+Krea2_Prop_Sheet.md
 MinimaxH3_I2V_Architect.md
 MinimaxH3_i2v_Vision.md
 MinimaxH3_Image_Edit.md
