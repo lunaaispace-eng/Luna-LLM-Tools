@@ -1,4 +1,4 @@
-"""The pack registers exactly its 16 nodes, node id = display name, one category, and every
+"""The pack registers exactly its 18 nodes, node id = display name, one category, and every
 frontend file and kit entry names a registered id. No network and no paid API is touched.
 
     E:/ComfyUI-Easy-Install/python_embeded/python.exe -m pytest tests
@@ -19,7 +19,8 @@ MEDIA_TOOLS_WEB = os.environ.get("LUNA_MEDIA_TOOLS_WEB", r"D:\Claude\Luna-Media-
 IDS = ["Luna-LLMPrompt", "Luna-LLMPromptAPI", "Luna-StylePrompt", "Luna-CombineStyles",
        "Luna-LoadImageForCaption", "Luna-SaveCaption", "Luna-GPTImage",
        "Luna-GeminiImage", "Luna-GeminiOmniVideo", "Luna-GrokImage", "Luna-GrokImageEdit", "Luna-GrokVideo",
-       "Luna-GrokVideoReference", "Luna-GrokVideoFrames", "Luna-GrokVideoEdit", "Luna-GrokVideoExtend"]
+       "Luna-GrokVideoReference", "Luna-GrokVideoFrames", "Luna-GrokVideoEdit", "Luna-GrokVideoExtend",
+       "Luna-VoiceLibrary", "Luna-VoiceDialogue"]
 
 # The ids this pack used before the 2026-10-28 rename; none may survive in code or the web folder.
 OLD_IDS = ["LLMPrompt", "LLMPromptAPI", "StylePromptLibrary", "CombineStyles",
@@ -77,7 +78,7 @@ class RegistrationTests(unittest.TestCase):
                 schema = cls.GET_SCHEMA()
                 self.assertEqual(schema.node_id, node_id)
                 self.assertEqual(schema.display_name, node_id)
-        self.assertEqual(v3, 7)
+        self.assertEqual(v3, 9)
 
     def test_web_folder_exists(self):
         self.assertEqual(self.pack.WEB_DIRECTORY, "./web")
