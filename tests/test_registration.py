@@ -114,7 +114,8 @@ class RegistrationTests(unittest.TestCase):
     def test_every_js_node_name_is_a_registered_id(self):
         wanted = {"llm_prompt_face.js": "Luna-LLMPrompt", "llm_prompt_compat.js": "Luna-LLMPrompt",
                   "llm_prompt_api_face.js": "Luna-LLMPromptAPI", "llm_prompt_api.js": "Luna-LLMPromptAPI",
-                  "llm_prompt_presets.js": "Luna-LLMPrompt", "style_library.js": "Luna-StylePrompt"}
+                  "llm_prompt_presets.js": "Luna-LLMPrompt", "style_library.js": "Luna-StylePrompt",
+                  "luna_voice_nodes.js": "Luna-VoiceLibrary"}
         for name, node_id in wanted.items():
             with open(os.path.join(PACK, "web", name), encoding="utf8") as f:
                 self.assertIn(f'"{node_id}"', f.read(), name)
