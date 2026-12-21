@@ -1,8 +1,8 @@
 # Luna-LLM-Tools
 
-- The LLM, prompt and API-generator nodes of the Luna packs, 16 in one pack: a local GGUF prompt writer, a prompt writer
-  for cloud, LM Studio, Strata and subscription models, a style library, dataset-caption nodes, and image and video generators
-  for GPT Image, Gemini and Grok.
+- The LLM, prompt and API-generator nodes of the Luna packs, 18 in one pack: a local GGUF prompt writer, a prompt writer
+  for cloud, LM Studio, Strata and subscription models, a style library, dataset-caption nodes, image and video generators
+  for GPT Image, Gemini and Grok, and voice library / dialogue nodes for Gemini 3.8 TTS.
 - Every node's id is its display name, and every node sits in the category `Luna-LLM-Tools`.
 - Each node has an (i) help button on its title bar, built from the node's own description and tooltips, and a chevron
   that folds the settings away.
@@ -52,6 +52,13 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - **Luna-GrokVideoFrames**: Grok video from start and end frames.
 - **Luna-GrokVideoEdit**: Grok video edit with your API key.
 - **Luna-GrokVideoExtend**: Grok video extension with your API key.
+- **Luna-VoiceLibrary**: Manages, auditions, creates and locks reusable character voice cards (`luna.voice-card/v1`)
+  using prebuilt Gemini 3.8 TTS voices (Vertex or Gemini API, plain stdlib HTTP — no extra Python packages). Outputs
+  `LUNA_VOICE_CARD`, clean WAV `AUDIO` references (`ref_audio_1`/`ref_audio_2`, auto-selecting ~5s phrase trims for
+  2-speaker MiniMax H3 scenes), and copy-ready `<Audio N>` Ref2VA prompt hints.
+- **Luna-VoiceDialogue**: Generates clean 1-character or 2-character studio dialogue WAVs (per-line stitched with
+  isolated stems, `pause_ms`, per-speaker gain, and exact `timing_json`, or single-call native multi-speaker) from
+  wired `LUNA_VOICE_CARD` inputs or standalone library dropdowns. Guide: [docs/README-Voice_Library.md](docs/README-Voice_Library.md).
 - The image and video nodes above also turn an @image1 typed into their `prompt` into the tag their model reads
   (details: [docs/README-LLM_Prompt.md](docs/README-LLM_Prompt.md), @ names).
 - Each of them takes `refs` (last input, from Luna-ImageLoader, Luna-H3-AssetLoader or Luna-H3-RefsOut). Luna-GPTImage,
@@ -77,7 +84,8 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 The `docs/` folder keeps the long guides of the two packs it replaces, with the node names updated:
 - `README-LLM_Prompt.md` (both prompt writers, presets, image and video nodes);
 - `README-StylePromptLibrary.md`;
-- `STYLE-CREATOR.md` (how to add styles).
+- `STYLE-CREATOR.md` (how to add styles);
+- `README-Voice_Library.md` (`Luna-VoiceLibrary` and `Luna-VoiceDialogue`).
 
 ## Tests
 

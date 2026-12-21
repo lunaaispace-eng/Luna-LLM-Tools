@@ -36,12 +36,13 @@ import { registerLunaCollapse } from "./luna_collapse.mjs";
 // }, "LunaLLMTools.Theme");
 
 // The ⓘ on the title bar. Content is each node's own description plus its input
-// tooltips, so there is no separate help file to keep up to date. All 16 nodes have it.
+// tooltips, so there is no separate help file to keep up to date. All 18 nodes have it.
 registerLunaHelp(app, [
     "Luna-LLMPrompt", "Luna-LLMPromptAPI", "Luna-StylePrompt", "Luna-CombineStyles",
     "Luna-LoadImageForCaption", "Luna-SaveCaption", "Luna-GPTImage",
     "Luna-GeminiImage", "Luna-GeminiOmniVideo", "Luna-GrokImage", "Luna-GrokImageEdit", "Luna-GrokVideo",
     "Luna-GrokVideoReference", "Luna-GrokVideoFrames", "Luna-GrokVideoEdit", "Luna-GrokVideoExtend",
+    "Luna-VoiceLibrary", "Luna-VoiceDialogue",
 ], "LunaLLMTools.Help");
 
 // The chevron beside it folds the settings away, leaving the sockets. Luna-LLMPrompt and
@@ -53,4 +54,5 @@ registerLunaCollapse(app, [
     "Luna-LoadImageForCaption", "Luna-SaveCaption", "Luna-GPTImage",
     "Luna-GeminiImage", "Luna-GeminiOmniVideo", "Luna-GrokImage", "Luna-GrokImageEdit", "Luna-GrokVideo",
     "Luna-GrokVideoReference", "Luna-GrokVideoFrames", "Luna-GrokVideoEdit", "Luna-GrokVideoExtend",
+    "Luna-VoiceLibrary", "Luna-VoiceDialogue",
 ], "LunaLLMTools.Collapse");

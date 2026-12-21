@@ -1,15 +1,16 @@
-"""Luna-LLM-Tools — LLM, prompt and API generator nodes. 16 nodes, category "Luna-LLM-Tools".
+"""Luna-LLM-Tools — LLM, prompt and API generator nodes. 18 nodes, category "Luna-LLM-Tools".
 
 Node id = display name:
   Luna-LLMPrompt, Luna-LLMPromptAPI, Luna-StylePrompt, Luna-CombineStyles,
   Luna-LoadImageForCaption, Luna-SaveCaption, Luna-GPTImage, Luna-GeminiImage,
   Luna-GeminiOmniVideo, Luna-GrokImage, Luna-GrokImageEdit, Luna-GrokVideo, Luna-GrokVideoReference,
-  Luna-GrokVideoFrames, Luna-GrokVideoEdit, Luna-GrokVideoExtend.
+  Luna-GrokVideoFrames, Luna-GrokVideoEdit, Luna-GrokVideoExtend,
+  Luna-VoiceLibrary, Luna-VoiceDialogue.
 
-Seven of them (Luna-LLMPrompt, Luna-LLMPromptAPI, the two caption nodes, Luna-GPTImage,
-Luna-GeminiImage, Luna-GeminiOmniVideo) are V3 `io.ComfyNode` classes; the other nine are V1 classes.
+Nine of them (Luna-LLMPrompt, Luna-LLMPromptAPI, the two caption nodes, Luna-GPTImage,
+Luna-GeminiImage, Luna-GeminiOmniVideo, Luna-VoiceLibrary, Luna-VoiceDialogue) are V3 `io.ComfyNode` classes; the other nine are V1 classes.
 ComfyUI's loader takes `NODE_CLASS_MAPPINGS` first and only falls through to `comfy_entrypoint` when it is
-absent, so a pack is one or the other. This pack uses the V1 mapping for all 16 and keys each V3 class by
+absent, so a pack is one or the other. This pack uses the V1 mapping for all 18 and keys each V3 class by
 its schema's node id, the way Luna-MinimaxH3 does. The frontend lives in one folder, web/.
 
 Each module is imported on its own, so a missing optional dependency (google-genai for the Gemini nodes,
@@ -31,6 +32,7 @@ _MODULES = (
     "gemini_image_node",        # Luna-GeminiImage
     "gemini_omni_node",         # Luna-GeminiOmniVideo
     "grok_imagine_nodes",       # Luna-Grok* (7 nodes)
+    "voice_library_nodes",      # Luna-VoiceLibrary, Luna-VoiceDialogue
 )
 
 for _name in _MODULES:
