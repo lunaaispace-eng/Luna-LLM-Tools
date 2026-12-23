@@ -575,7 +575,9 @@ image per call — so N images cost N times as much.
 - Every connected image goes to `/v1/images/edits` (live: 101 images accepted on the 2.x models).
 - The first image is the one being edited; the rest are references.
 - Connect a ComfyUI `MASK` — from the mask editor, SAM or any segmentation node — to repaint only the white area of
-  the first image (`invert_mask` flips it).
+  the first image (`invert_mask` flips it). That area plus a margin is sent and blended back; the rest of the picture
+  stays exactly as it was, at its own size, so `aspect_ratio` and `resolution` are not used. An empty mask edits the
+  whole picture.
 - The `alpha` output carries the transparency when `background` is `transparent`.
 - There is no seed in the API; `seed` only re-runs the node.
 

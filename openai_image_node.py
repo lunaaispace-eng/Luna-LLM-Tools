@@ -5,7 +5,7 @@ resolver as the other nodes — never a widget, never in the workflow). No Codex
 CLI, no ComfyUI credits, no proxy. The Codex route is Luna-GPTImageCodex.
 
   no reference image -> POST /v1/images/generations   (JSON)
-  reference image(s) -> POST /v1/images/edits         (multipart, image[] + mask)
+  reference image(s) -> POST /v1/images/edits         (multipart, image[]; a MASK: see Mask edits)
 
 Everything below was LIVE-VERIFIED on 2026-10-04 (~100 low-quality calls):
   - gpt-image-2.5-flare / -sunburst (launched 2026-09-08) and gpt-image-2 take
@@ -56,6 +56,9 @@ a live /v1/models on the user's key agrees):
     They stay in the list so saved workflows validate and run on their replacement (_RETIRED), with a note.
     gpt-image-2 shuts down 2027-02-10 (replacement 2.6).
   - n is 1-10. input_fidelity was a 1.x / chatgpt-image-latest field; no current model takes it.
+  - Mask edits (2026-12-23): no API mask is sent. gpt-image-2.x edits the OPAQUE part of a mask, the reverse of 1.x, and
+    returns the rest black (Luna-Studio, live 2026-10-06 and 2.6 on 2026-11-07); flipped, it left a visible box. As in
+    the studio, the masked area plus a margin goes out as image 1 and the result is blended into the original.
   - Not added: 2.6 `complexity` (Luna-Studio's SPEC decided against it, 2026-11-07), gif / svg output, markup edits.
 """
 
@@ -78,6 +81,7 @@ from comfy_api.latest import io
 from .api_refs import at_replace, place_refs, refs_tip
 from .llm_prompt_api_node import _resolve_api_key, _comfyui_root
 from .luna_imaging.cost import OPENAI_OUT_TOKENS_1024, OPENAI_OUT_TOKENS_1024_26, OPENAI_RATES, openai_cost_line
+from .luna_imaging.masks import expand_box, feather_weight, fit_mask, mask_bbox
 from .luna_imaging.sizes import RESOLUTIONS, openai_size
 
 _BASE = "https://api.openai.com/v1"
@@ -120,6 +124,11 @@ REWRITER_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 
 REF_SLOTS = 16  # UI cap; the 2.x API took 101 live — a batch per slot goes past it
+
+# Mask edits, with Luna-Studio's values: the margin around the masked area (share of its sides), the inward blend, and
+# the words before the prompt.
+_REGION_PADDING, _REGION_FEATHER = 0.25, 16
+_REGION_PREFIX = "Edit only the marked region of the first image: "
 
 
 def _quality_cost_tip() -> str:
@@ -175,20 +184,45 @@ def _png_bytes(frame: torch.Tensor) -> bytes:
     return buf.getvalue()
 
 
-def _mask_png(mask: torch.Tensor, size: tuple[int, int], invert: bool) -> bytes:
-    """ComfyUI MASK (1 = selected) -> OpenAI mask PNG, where ALPHA 0 marks the
-    area to repaint. Resized to the first image, which the API requires."""
+def _widened(lo: int, hi: int, least: int, limit: int) -> tuple[int, int]:
+    """lo..hi grown around its middle to at least `least`, inside 0..limit."""
+    least = min(least, limit)
+    if hi - lo >= least:
+        return lo, hi
+    lo = max(0, min(limit - least, (lo + hi - least) // 2))
+    return lo, lo + least
+
+
+def _mask_region(mask: torch.Tensor, frame: torch.Tensor, invert: bool):
+    """ComfyUI MASK (1 = repaint) -> (L mask at the frame's size, padded box around it); None when nothing is marked."""
     m = mask[0] if mask.ndim == 3 else mask
     m = m.clamp(0, 1).cpu().numpy()
     if invert:
         m = 1.0 - m
-    alpha = ((1.0 - m) * 255.0).astype(np.uint8)
-    img = Image.fromarray(alpha, mode="L").resize(size, Image.NEAREST)
-    rgba = Image.new("RGBA", size, (0, 0, 0, 255))
-    rgba.putalpha(img)
-    buf = _io.BytesIO()
-    rgba.save(buf, format="PNG")
-    return buf.getvalue()
+    region = fit_mask(Image.fromarray((m * 255.0).astype(np.uint8), mode="L"), (frame.shape[1], frame.shape[0]))
+    bbox = mask_bbox(region)
+    if not bbox:
+        return None
+    x0, y0, x1, y1 = expand_box(bbox, _REGION_PADDING, region.size)
+    # The API draws nothing wider than 3:1 or taller than 1:3: a thin area takes more of the picture around it.
+    y0, y1 = _widened(y0, y1, -(-(x1 - x0) // 3), region.height)
+    x0, x1 = _widened(x0, x1, -(-(y1 - y0) // 3), region.width)
+    return region, (x0, y0, x1, y1)
+
+
+def _blend_region(frame: torch.Tensor, patch: torch.Tensor, alpha: torch.Tensor, region, box) -> torch.Tensor:
+    """The returned area blended into the original frame [H,W,3] -> [1,H,W,3]. Outside the mask, and where the API
+    returned transparent pixels, the original stays."""
+    import torch.nn.functional as F
+    x0, y0, x1, y1 = box
+
+    def fit(t):
+        return F.interpolate(t, size=(y1 - y0, x1 - x0), mode="bicubic", align_corners=False, antialias=True).clamp(0, 1)
+    weight = torch.from_numpy(np.asarray(feather_weight(region.crop(box), _REGION_FEATHER), dtype=np.float32) / 255.0)
+    weight = (weight * fit(alpha[:, None])[0, 0])[..., None]
+    out = frame[..., :3].cpu().float().clone()
+    out[y0:y1, x0:x1] += (fit(patch.permute(0, 3, 1, 2))[0].permute(1, 2, 0) - out[y0:y1, x0:x1]) * weight
+    return out[None]
 
 
 def _decode(b64: str) -> tuple[torch.Tensor, torch.Tensor]:
@@ -324,7 +358,10 @@ class OpenAIImageNode(io.ComfyNode):
                     "mask", optional=True,
                     tooltip="Optional. ComfyUI MASK (white = area to repaint) for the "
                             "FIRST reference image — from the mask editor, SAM, or any "
-                            "segmentation node. Converted to OpenAI's alpha mask."),
+                            "segmentation node. That area plus a margin is sent and blended "
+                            "back; the rest of the picture stays as it was, at its own size "
+                            "(aspect_ratio and resolution are not used). An empty mask "
+                            "edits the whole picture."),
                 io.Boolean.Input(
                     "invert_mask", default=False, optional=True,
                     tooltip="Repaint everything EXCEPT the white area."),
@@ -421,7 +458,22 @@ class OpenAIImageNode(io.ComfyNode):
         # The user's @ names: with the loader's naming, @imageN is its card N wherever it lands; else @imageN is the
         # N-th image sent (slot order, a batch expanded in place). Sent as Image N.
         prompt = at_replace("Luna-GPTImage", prompt, naming, "cloud", {"image": len(refs)})
-        size = openai_size(model, aspect_ratio, resolution, width, height, notes)
+        region = _mask_region(mask, refs[0], bool(invert_mask)) if (mask is not None and refs) else None
+        if region:
+            source, box = refs[0], region[1]
+            x0, y0, x1, y1 = box
+            refs = [source[y0:y1, x0:x1]] + refs[1:]
+            prompt = _REGION_PREFIX + prompt
+            size = openai_size(model, "auto", "auto", x1 - x0, y1 - y0, notes)
+            notes.append(f"mask: sent the masked area ({x1 - x0}x{y1 - y0} with its margin) and blended it into image 1; "
+                         "aspect_ratio / resolution are not used")
+            if background == "transparent":
+                notes.append("transparent background is not applied to a mask edit - sent 'opaque'")
+            background = "opaque"   # "auto" may return the area transparent
+        else:
+            if mask is not None and refs:
+                notes.append("the mask is empty - the whole of image 1 was edited")
+            size = openai_size(model, aspect_ratio, resolution, width, height, notes)
 
         if quality in ("xhigh", "max") and not _has_xhigh(model):
             notes.append(f"{model} has no quality '{quality}' - sent 'high'")
@@ -447,10 +499,6 @@ class OpenAIImageNode(io.ComfyNode):
             if input_fidelity != "auto":
                 notes.append(f"input_fidelity not supported by {model} - not sent")
             files = [("image[]", f"ref_{i:02d}.png", _png_bytes(f)) for i, f in enumerate(refs)]
-            if mask is not None:
-                first = refs[0]
-                files.append(("mask", "mask.png",
-                              _mask_png(mask, (first.shape[1], first.shape[0]), bool(invert_mask))))
             payload = {"multipart": _multipart({k: str(v) for k, v in params.items()}, files)}
         else:
             path = "/images/generations"
@@ -518,6 +566,9 @@ class OpenAIImageNode(io.ComfyNode):
             usage = resp.get("usage") or {}
         if not decoded:
             raise RuntimeError(f"No image in the OpenAI response: {json.dumps(resp)[:500]}")
+        if region:
+            decoded = [(_blend_region(source, img, alpha, *region), torch.ones((1, *source.shape[:2])))
+                       for img, alpha in decoded]
         images = _stack([d[0] for d in decoded])
         alphas = _stack([d[1] for d in decoded], mask=True)
         if width and height and width > 0 and height > 0 and \
@@ -528,7 +579,7 @@ class OpenAIImageNode(io.ComfyNode):
         info = "\n".join([
             f"model      : {model}",
             f"endpoint   : {path}" + (f" ({len(refs)} image(s)"
-                                       + (", mask" if (refs and mask is not None) else "") + ")"
+                                       + (", masked area" if region else "") + ")"
                                        if refs else ""),
             f"size       : sent {size}, got {images.shape[2]}x{images.shape[1]}",
             f"settings   : quality={quality} background={background} "
