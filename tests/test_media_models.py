@@ -65,6 +65,22 @@ class GPTImageModelsTest(unittest.TestCase):
                                   rewriter_effort="max")
         self.assertEqual((path, body["model"], body["reasoning"]["effort"]), ("/responses", "gpt-6.2-astra", "max"))
 
+    def test_newest_flagship_can_rewrite(self):
+        path, body = self.run_gpt(model="gpt-image-2.5-flare", prompt_rewriter="gpt-6.3-astra", rewriter_effort="max")
+        self.assertEqual((path, body["model"], body["reasoning"]["effort"]), ("/responses", "gpt-6.3-astra", "max"))
+        node = self.openai.OpenAIImageNode.define_schema()
+        rewriter = next(i for i in node.inputs if i.id == "prompt_rewriter")
+        self.assertIn("gpt-6.3-astra", rewriter.options)
+        self.assertEqual(rewriter.default, "off")
+
+    def test_quality_tooltip_prices_26_and_25(self):
+        node = self.openai.OpenAIImageNode.define_schema()
+        tip = next(i for i in node.inputs if i.id == "quality").tooltip
+        for part in ("2.6 at 1024x1024: low 824 tok ~$0.025, medium 1449 ~$0.043, high 1756 ~$0.053",
+                     "2.5 at 1024x1024: low 196 tok ~$0.006, medium 439 ~$0.013, high 1756 ~$0.053"):
+            self.assertIn(part, tip)
+        self.assertNotIn("2.6 bills more", tip)
+
     def test_batch_up_to_ten(self):
         node = self.openai.OpenAIImageNode.define_schema()
         batch = next(i for i in node.inputs if i.id == "batch_count")

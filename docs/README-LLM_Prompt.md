@@ -582,15 +582,22 @@ image per call — so N images cost N times as much.
 **Billing is by tokens, not per image.**
 - `info` prints the cost computed from the response's `usage` (text in $5, image in $8, image out $30 per 1M on 2.6,
   2.5 and gpt-image-2).
-- Output tokens are fixed per size and quality — at 1024x1024 on 2.5: low 196 (~$0.006), medium 439 (~$0.013), high
-  1756 (~$0.053), xhigh 3122 (~$0.094), max 7024 (~$0.21).
+- Output tokens are fixed per size and quality. At 1024x1024:
+
+| Quality | 2.6 | 2.5 |
+| --- | --- | --- |
+| low | 824 (~$0.025) | 196 (~$0.006) |
+| medium | 1449 (~$0.043) | 439 (~$0.013) |
+| high | 1756 (~$0.053) | 1756 (~$0.053) |
+| xhigh | 3122 (~$0.094) | 3122 (~$0.094) |
+| max | 7024 (~$0.21) | 7024 (~$0.21) |
+
 - Reference images bill as image input tokens.
-- 2.6 uses more output tokens: one 2.6-flare low 1K generate cost $0.0248, about 4x 2.5's low.
 - `xhigh` / `max` (2.5 and 2.6) are just more tokens and time, not a reasoning mode: the Images API rejects every
   reasoning/thinking parameter.
 
 - **`prompt_rewriter` (opt-in, off by default)** sends the job through the Responses API: a mainline model
-  (`gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol`, …) reasons at `rewriter_effort` (up to `max` on Sol
+  (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6-sol`, …) reasons at `rewriter_effort` (up to `max` on Sol
   and Astra), rewrites the prompt and calls the image model as a tool; the rewrite is shown in `info`.
 - In a side-by-side on a text-heavy infographic it gave no measurable gain in text accuracy over a direct call and
   sometimes added unrequested detail, for extra mainline tokens and ~10 s — so it is a prompt expander, not a quality

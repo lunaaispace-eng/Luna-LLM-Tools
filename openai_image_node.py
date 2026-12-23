@@ -49,8 +49,9 @@ Model update, 2026-12-04 (OpenAI docs: guides/image-generation, models/gpt-image
 a live /v1/models on the user's key agrees):
   - gpt-image-2.6-flare / -sunburst (2026-11-04) are the newest; flare is the default. Same size rules and token
     rates as 2.5; quality up to xhigh / max (guide; the API reference still names 2.5 only). Images API only: the
-    model pages say the Responses endpoint does not take 2.6, so the rewriter skips it. Luna-Studio measured one
-    2.6-flare low 1K generate at $0.0248, about 4x 2.5's low, so the 2.5 token table is not used for 2.6.
+    model pages say the Responses endpoint does not take 2.6, so the rewriter skips it. 2.6 has its own output-token
+    table (OPENAI_OUT_TOKENS_1024_26, OpenAI's guide, read 2026-12-23): dearer than 2.5 at low and medium, the same
+    from high up.
   - Shut down: gpt-image-1 (2026-10-23); gpt-image-1.5, gpt-image-1-mini, chatgpt-image-latest (2026-12-01).
     They stay in the list so saved workflows validate and run on their replacement (_RETIRED), with a note.
     gpt-image-2 shuts down 2027-02-10 (replacement 2.6).
@@ -76,7 +77,7 @@ from comfy_api.latest import io
 
 from .api_refs import at_replace, place_refs, refs_tip
 from .llm_prompt_api_node import _resolve_api_key, _comfyui_root
-from .luna_imaging.cost import OPENAI_OUT_TOKENS_1024, OPENAI_RATES, openai_cost_line
+from .luna_imaging.cost import OPENAI_OUT_TOKENS_1024, OPENAI_OUT_TOKENS_1024_26, OPENAI_RATES, openai_cost_line
 from .luna_imaging.sizes import RESOLUTIONS, openai_size
 
 _BASE = "https://api.openai.com/v1"
@@ -111,9 +112,9 @@ MODERATION = ["auto", "low"]
 FIDELITY = ["auto", "low", "high"]
 
 # Mainline models offered for the Responses-API prompt rewriter: the image tool guide lists all of them (read
-# 2026-12-04); gpt-6.2-astra is OpenAI's newest flagship (2026-11-17). Older ids stay for saved workflows.
+# 2026-12-23); gpt-6.3-astra is the newest, and the one its examples use. Older ids stay for saved workflows.
 REWRITERS = ["off", "gpt-6-sol", "gpt-5.6-sol", "gpt-6-luna", "gpt-5.6-luna",
-             "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]
+             "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]
 # "max" is on the Sol and Astra models (gpt-6-sol page); appended so saved values keep their meaning.
 REWRITER_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
@@ -122,12 +123,13 @@ REF_SLOTS = 16  # UI cap; the 2.x API took 101 live — a batch per slot goes pa
 
 
 def _quality_cost_tip() -> str:
-    """The quality tooltip's cost line, built from the core's output-token table (one source)."""
-    rate = OPENAI_RATES["gpt-image-2.5"][2]
-    parts = [f"{q} {t}{' tok' if i == 0 else ''} ~${t * rate / 1e6:.3f}"
-             for i, (q, t) in enumerate(OPENAI_OUT_TOKENS_1024.items())]
-    return ("Billed by output tokens. 2.5 at 1024x1024: " + ", ".join(parts)
-            + ". 2.6 bills more (one 2.6-flare low 1K generate: $0.0248)")
+    """The quality tooltip's cost lines, built from the core's output-token tables (one source)."""
+    lines = []
+    for name, table in (("2.6", OPENAI_OUT_TOKENS_1024_26), ("2.5", OPENAI_OUT_TOKENS_1024)):
+        rate = OPENAI_RATES[f"gpt-image-{name}"][2]
+        lines.append(f"{name} at 1024x1024: " + ", ".join(
+            f"{q} {t}{' tok' if i == 0 else ''} ~${t * rate / 1e6:.3f}" for i, (q, t) in enumerate(table.items())))
+    return "Billed by output tokens. " + ". ".join(lines)
 
 
 _QUALITY_COST_TIP = _quality_cost_tip()

@@ -5,8 +5,7 @@ from __future__ import annotations
 # From OpenAI's pricing page, 2026-10-04. Cached-input discounts are not
 # applied (the Images API reports no cached split for these calls).
 OPENAI_RATES = {
-    # pricing page, read 2026-11-07. No out-token table yet, so the estimate is "after run". MEASURED 2026-11-07: one
-    # 2.6-flare low 1:1 1K generate cost $0.0248 (~4x 2.5's low), so the 2.5 table would underestimate it.
+    # model pages, read 2026-12-23. Out tokens per quality: OPENAI_OUT_TOKENS_1024_26 below.
     "gpt-image-2.6": (5.0, 8.0, 30.0),
     "gpt-image-2.5": (5.0, 8.0, 30.0),
     "gpt-image-2": (5.0, 8.0, 30.0),
@@ -20,6 +19,10 @@ OPENAI_RATES = {
 # size x quality (MEASURED live 2026-10-04, ~$1.3 pass; moved here from openai_image_node.py so there is one
 # source). gpt-image-2 `high` used 7024 tokens at 1024, so this table is 2.5-only.
 OPENAI_OUT_TOKENS_1024 = {"low": 196, "medium": 439, "high": 1756, "xhigh": 3122, "max": 7024}
+# The same for gpt-image-2.6, flare and sunburst (OpenAI's image guide, "Calculating costs", read 2026-12-23; a
+# 2.6-flare low run MEASURED at $0.0248 on 2026-11-07 agrees). Only low and medium differ from 2.5.
+OPENAI_OUT_TOKENS_1024_26 = {"low": 824, "medium": 1449, "high": 1756, "xhigh": 3122, "max": 7024}
+# 2.6 is not in the estimate: it scales by pixel area, and the guide's table does not (1536x1024 high: 1372 tokens).
 _OUT_TOKEN_TABLES = {"gpt-image-2.5": OPENAI_OUT_TOKENS_1024}
 
 # USD per image, by output size.
