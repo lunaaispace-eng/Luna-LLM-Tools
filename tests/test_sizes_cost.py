@@ -130,6 +130,16 @@ class CostTests(unittest.TestCase):
         self.assertIsNone(openai_estimate("other-model", "low", "1024x1024"))
         self.assertIsNone(openai_estimate(FLARE, "low", "auto"))
 
+    def test_openai_26_token_table(self):
+        from luna_imaging.cost import OPENAI_OUT_TOKENS_1024_26
+        rate = OPENAI_RATES["gpt-image-2.6"][2]
+        # OpenAI's calculator table, 1024x1024: tokens and the price it prints beside them
+        for quality, tokens, usd in (("low", 824, .02472), ("medium", 1449, .04347), ("high", 1756, .05268),
+                                     ("xhigh", 3122, .09366), ("max", 7024, .21072)):
+            with self.subTest(quality=quality):
+                self.assertEqual(OPENAI_OUT_TOKENS_1024_26[quality], tokens)
+                self.assertAlmostEqual(tokens * rate / 1e6, usd)
+
 
 class NodeSourceTests(unittest.TestCase):
     def test_openai_node_uses_core(self):
@@ -148,7 +158,7 @@ class NodeSourceTests(unittest.TestCase):
         with open(os.path.join(ROOT, "openai_image_node.py"), encoding="utf-8") as f:
             src = f.read()
         self.assertTrue("OPENAI_OUT_TOKENS_1024" in src, "the node does not read the core table")
-        for number in ("196", "439", "1756", "3122", "7024"):
+        for number in ("196", "439", "824", "1449", "1756", "3122", "7024"):
             self.assertFalse(number in src, f"{number} is still written in openai_image_node.py")
 
 

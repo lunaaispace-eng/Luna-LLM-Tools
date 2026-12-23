@@ -252,7 +252,6 @@ class GPTImageRefsTest(_Base):
         with mock.patch.object(self.openai, "_resolve_api_key", lambda *a: "k"), \
                 mock.patch.object(self.openai, "_call", fake_call), \
                 mock.patch.object(self.openai, "_png_bytes", lambda f: _size(f).encode()), \
-                mock.patch.object(self.openai, "_mask_png", lambda m, size, inv: b"MASK"), \
                 contextlib.redirect_stdout(out), self.assertRaises(_Stop):
             self.openai.OpenAIImageNode.execute(prompt=prompt, model="gpt-image-2.5-flare", aspect_ratio="auto",
                                                 resolution="1K", batch_count=1, seed=0,
@@ -280,7 +279,7 @@ class GPTImageRefsTest(_Base):
         images, prompt, _ = self.gpt("@image1 on @image2", refs=self.refs([11, 12]),
                                      reference_images={"reference_image_1": _pic(20)}, mask=torch.ones(1, 20, 10))
         self.assertEqual(images, ["20x10", "11x10", "12x10"])
-        self.assertEqual(prompt, "Image 2 on Image 3")
+        self.assertEqual(prompt, "Edit only the marked region of the first image: Image 2 on Image 3")
 
     def test_refs_without_naming_counts_what_is_sent(self):
         images, prompt, console = self.gpt("@image3 near @image2", refs=self.refs([11, 12], naming=False),
