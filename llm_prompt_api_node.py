@@ -27,6 +27,7 @@ import hashlib
 import http.client
 from collections import deque
 from contextlib import nullcontext
+import ipaddress
 import json
 import os
 import re
@@ -34,6 +35,7 @@ import threading
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -1057,7 +1059,112 @@ _GEMINI_4_ORDER = ("neon", "hydrogen", "carbon", "argon")
 
 
 def _gemini_hidden_models() -> dict[str, dict]:
-    return {m: v for m, v in _check_load().items() if (v or {}).get("status") in ("dead", "routed")}
+    return {m: v for m, v in _check_load().items() if isinstance(v, dict) and v.get("status") in ("dead", "routed")}
+
+
+def _filter_models(provider: str, raw_models: list[str]) -> list[str]:
+    """The names a provider's dropdown may show, in its order."""
+    cfg = PROVIDERS.get(provider) or {}
+    # Filter out non-chat models (embeddings, image-gen, TTS, etc.). LM Studio
+    # already lists only its LLMs, and local names often carry "instruct";
+    # Strata's list is its run configs.
+    filtered = (list(raw_models) if cfg.get("native_protocol") in ("lmstudio", "strata")
+                else [m for m in raw_models if not _NON_CHAT_PATTERNS.search(m)])
+    if not filtered:
+        # If the filter ate everything (rare), keep the raw list so user can see something
+        filtered = raw_models
+
+    # Per-provider whitelist (OpenAI keeps only the GPT-5.6 family).
+    filtered = _apply_model_pattern(provider, filtered)
+
+    if cfg.get("native_protocol") == "gemini":
+        # Image models answer generateContent too (gemini-nano-banana-2.1 got
+        # through on 2026-10-12); they belong to the Luna-GeminiImage node.
+        filtered = [m for m in filtered if "banana" not in m and "-image" not in m]
+        # Models the check found dead or rerouted stay out of the list. The check
+        # runs on the Gemini API only; the Vertex list is fixed and was probed.
+        hidden = {} if cfg.get("vertex") else _gemini_hidden_models()
+        filtered = [m for m in filtered if m not in hidden] or filtered
+        # Past Google's announced retirement date (_GOOGLE_RETIREMENTS) a model leaves the list.
+        filtered = [m for m in filtered if not _google_retired(provider, m)] or filtered
+        filtered.sort(key=_gemini_sort_key)
+
+    # Sort: keep stable order from the API, just dedupe
+    seen = set()
+    deduped = []
+    for m in filtered:
+        if m not in seen:
+            seen.add(m)
+            deduped.append(m)
+    return deduped
+
+
+def _model_lists_quiet() -> bool:
+    """A cloud provider is asked for its models only when the user asks: the node's refresh button, Luna-GeminiImage's
+    refresh_models, Refresh models in Luna Director (2026-12-24). LUNA_MODEL_LISTS=auto, in the environment or the
+    .env, asks at every start and every opened workflow, as before."""
+    value = (os.environ.get("LUNA_MODEL_LISTS") or _load_env_file_keys().get("LUNA_MODEL_LISTS") or "").strip()
+    return value.lower() != "auto"
+
+
+def _on_this_pc(provider: str, base_url: str) -> bool:
+    if (PROVIDERS.get(provider) or {}).get("native_protocol") in ("lmstudio", "strata"):
+        return True
+    try:
+        host = urllib.parse.urlsplit(base_url).hostname or ""
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:          # A name, or no address at all.
+        return False
+
+
+def _remember_models(provider: str, base_url: str, models: list[str]) -> None:
+    """Keep a fetched list for the next start. It stands beside the model check, in the same git-ignored file."""
+    with _model_check_lock:
+        data = _check_load()
+        lists = data.get("_lists") if isinstance(data.get("_lists"), dict) else {}
+        data["_lists"] = {**lists, f"{provider}|{base_url}": {"models": list(models), "at": time.time()}}
+        try:
+            _MODEL_CHECK_FILE.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+        except Exception as e:
+            print(f"[Luna-LLMPromptAPI] could not remember the model list: {e}")
+
+
+def _remembered_lists() -> dict[str, list[str]]:
+    lists = _check_load().get("_lists")
+    found = {}
+    for key, entry in (lists.items() if isinstance(lists, dict) else ()):
+        models = entry.get("models") if isinstance(entry, dict) else None
+        if isinstance(models, list):
+            found[key] = [m for m in models if isinstance(m, str) and m]
+    return found
+
+
+def _remembered_models(provider: str, base_url: str) -> list[str]:
+    return _remembered_lists().get(f"{provider}|{base_url}", [])
+
+
+def _listed_models(provider: str, server_url: str = "", refresh: bool = False) -> list[str]:
+    """What the dropdown shows. `refresh` is the press on the refresh button, the only one that asks a cloud provider."""
+    cfg = PROVIDERS.get(provider) or {}
+    base = server_url.strip() if provider == "Custom" else cfg.get("base_url", "")
+    if not refresh and cfg and not _on_this_pc(provider, base) and _model_lists_quiet():
+        return _filter_models(provider, _remembered_models(provider, base) or list(cfg.get("fallback_models") or []))
+    if refresh:
+        _MODEL_LIST_CACHE_TS.pop((provider, base), None)
+    if cfg.get("native_protocol") == "gemini" and not cfg.get("vertex"):
+        # The check needs the unfiltered list, so it is fetched raw here.
+        raw = _fetch_models_from_server(cfg["base_url"], _resolve_api_key("Gemini"), "gemini")
+        if raw:
+            _remember_models(provider, base, raw)
+        raw = [m for m in raw if "banana" not in m and "-image" not in m and not _NON_CHAT_PATTERNS.search(m)]
+        if refresh:
+            _check_gemini_models(raw, True)
+        else:
+            # New or stale models only, in the background: the list
+            # answers now, the next refresh sees the result.
+            threading.Thread(target=_check_gemini_models, args=(raw,), daemon=True).start()
+        _MODEL_LIST_CACHE_TS.pop((provider, base), None)
+    return _get_models_for_provider(provider, server_url)
 
 
 def _get_models_for_provider(
@@ -1091,41 +1198,12 @@ def _get_models_for_provider(
         # The dropdown asks for this provider's list: a stopped LM Studio is started.
         raw_models = _fetch_models_from_server(base_url, api_key, cfg.get("native_protocol", ""), wake=True)
 
+    if raw_models and not _on_this_pc(provider, base_url):
+        _remember_models(provider, base_url, raw_models)
     if not raw_models:
         raw_models = list(cfg.get("fallback_models") or [])
 
-    # Filter out non-chat models (embeddings, image-gen, TTS, etc.). LM Studio
-    # already lists only its LLMs, and local names often carry "instruct";
-    # Strata's list is its run configs.
-    filtered = (list(raw_models) if cfg.get("native_protocol") in ("lmstudio", "strata")
-                else [m for m in raw_models if not _NON_CHAT_PATTERNS.search(m)])
-    if not filtered:
-        # If the filter ate everything (rare), keep the raw list so user can see something
-        filtered = raw_models
-
-    # Per-provider whitelist (OpenAI keeps only the GPT-5.6 family).
-    filtered = _apply_model_pattern(provider, filtered)
-
-    if cfg.get("native_protocol") == "gemini":
-        # Image models answer generateContent too (gemini-nano-banana-2.1 got
-        # through on 2026-10-12); they belong to the Luna-GeminiImage node.
-        filtered = [m for m in filtered if "banana" not in m and "-image" not in m]
-        # Models the check found dead or rerouted stay out of the list. The check
-        # runs on the Gemini API only; the Vertex list is fixed and was probed.
-        hidden = {} if cfg.get("vertex") else _gemini_hidden_models()
-        filtered = [m for m in filtered if m not in hidden] or filtered
-        # Past Google's announced retirement date (_GOOGLE_RETIREMENTS) a model leaves the list.
-        filtered = [m for m in filtered if not _google_retired(provider, m)] or filtered
-        filtered.sort(key=_gemini_sort_key)
-
-    # Sort: keep stable order from the API, just dedupe
-    seen = set()
-    deduped = []
-    for m in filtered:
-        if m not in seen:
-            seen.add(m)
-            deduped.append(m)
-
+    deduped = _filter_models(provider, raw_models)
     _MODEL_LIST_CACHE[cache_key] = deduped
     _MODEL_LIST_CACHE_TS[cache_key] = now
     return deduped
@@ -1140,12 +1218,16 @@ _schema_models_lock = threading.Lock()
 
 
 def _fetch_schema_live_models() -> list[str]:
-    """Live-query each provider that has a URL and, where needed, a key."""
+    """Live-query each provider that has a URL and, where needed, a key: those on this PC, and the cloud ones only with
+    LUNA_MODEL_LISTS=auto."""
     models: list[str] = []
+    quiet = _model_lists_quiet()
     for prov_name, prov_cfg in PROVIDERS.items():
         base = prov_cfg.get("base_url") or ""
         if not prov_cfg.get("live_models") or not base:
             continue  # Custom has no URL until the user fills in the widget
+        if quiet and not _on_this_pc(prov_name, base):
+            continue
         key = _resolve_api_key(prov_name, "")
         if prov_cfg.get("needs_auth") and not key:
             continue
@@ -1160,11 +1242,11 @@ def _fetch_schema_live_models() -> list[str]:
 
 
 def _schema_live_models() -> list[str]:
-    """The live lists fetched once at the first build, plus every list the dropdown route has shown.
+    """The live lists fetched once at the first build, plus every list remembered or shown by the dropdown route.
 
     No timed refresh (2026-10-19: providers do not release new models
-    often). A new model reaches validation through the dropdown, which loads
-    its list on node add, workflow open, provider change and the refresh button.
+    often). A new model reaches the dropdown through the refresh button. A saved
+    one that is in no list still runs (validate_inputs).
     """
     global _SCHEMA_MODELS
     if _SCHEMA_MODELS is None:
@@ -1172,6 +1254,8 @@ def _schema_live_models() -> list[str]:
             if _SCHEMA_MODELS is None:
                 _SCHEMA_MODELS = _fetch_schema_live_models()
     models = list(_SCHEMA_MODELS)
+    for key, listed in _remembered_lists().items():
+        models.extend(_apply_model_pattern(key.split("|")[0], listed))
     for listed in list(_MODEL_LIST_CACHE.values()):
         models.extend(listed)
     return models
@@ -1183,9 +1267,8 @@ def _schema_live_models() -> list[str]:
 # The browser never holds the API keys (they live in env / .env on the ComfyUI
 # server), so the client-side JS cannot query Gemini/Grok directly. Instead the
 # JS calls this route; the SERVER runs _get_models_for_provider() with the
-# resolved credentials and returns the current list. This is what makes the
-# dropdown auto-populate with new models the moment a provider ships them —
-# no hardcoded list to keep in sync.
+# resolved credentials when the user presses refresh (_listed_models) and
+# otherwise returns the list it remembers.
 # ---------------------------------------------------------------------------
 try:
     from server import PromptServer
@@ -1200,25 +1283,7 @@ try:
         refresh = request.query.get("refresh") == "1"
         try:
             import asyncio
-            loop = asyncio.get_running_loop()
-            cfg = PROVIDERS.get(provider) or {}
-            base = server_url.strip() if provider == "Custom" else cfg.get("base_url", "")
-            if refresh:
-                _MODEL_LIST_CACHE_TS.pop((provider, base), None)
-            if cfg.get("native_protocol") == "gemini" and not cfg.get("vertex"):
-                # The check needs the unfiltered list, so it is fetched raw here.
-                raw = await loop.run_in_executor(None, lambda: _fetch_models_from_server(
-                    cfg["base_url"], _resolve_api_key("Gemini"), "gemini"))
-                raw = [m for m in raw if "banana" not in m and "-image" not in m
-                       and not _NON_CHAT_PATTERNS.search(m)]
-                if refresh:
-                    await loop.run_in_executor(None, _check_gemini_models, raw, True)
-                else:
-                    # New or stale models only, in the background: the list
-                    # answers now, the next refresh sees the result.
-                    threading.Thread(target=_check_gemini_models, args=(raw,), daemon=True).start()
-                _MODEL_LIST_CACHE_TS.pop((provider, base), None)
-            models = await loop.run_in_executor(None, _get_models_for_provider, provider, server_url)
+            models = await asyncio.get_running_loop().run_in_executor(None, _listed_models, provider, server_url, refresh)
         except Exception as exc:  # never 500 the frontend — degrade to fallback
             return _aiohttp_web.json_response(
                 {"provider": provider, "models": [], "error": str(exc)}
@@ -4063,6 +4128,13 @@ class LLMPromptAPINode(io.ComfyNode):
     # ------------------------------------------------------------------
     # Entry point
     # ------------------------------------------------------------------
+
+    @classmethod
+    def validate_inputs(cls, model_name):
+        """A saved workflow keeps its model, also one that is in no list yet. The provider refuses a name it does not have."""
+        if not model_name or model_name.startswith("<"):
+            return "Choose a model first."
+        return True
 
     @classmethod
     def execute(
