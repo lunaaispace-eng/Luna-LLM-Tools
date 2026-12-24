@@ -2612,9 +2612,16 @@ def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+# Claude Code takes each of these before its own sign-in (code.claude.com/docs/en/authentication), so one of them in
+# ComfyUI's environment would bill an API. CLAUDE_CODE_OAUTH_TOKEN stays: it is the subscription.
+_CLAUDE_DROP_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+                    "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID")
+
+
 def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning_effort: str) -> str:
     """Claude Code headless on the Max login. Live-tested 2026-10-04."""
     exe = _cli_exe("claude")
+    env = {k: v for k, v in os.environ.items() if k.upper() not in _CLAUDE_DROP_ENV}
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
 
@@ -2641,7 +2648,7 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
         if effort:
             cmd += ["--effort", effort]
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout)
+        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout, env=env)
     result = None
     for ln in p.stdout.splitlines():
         try:
