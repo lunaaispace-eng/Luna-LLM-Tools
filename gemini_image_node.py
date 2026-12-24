@@ -453,8 +453,8 @@ class GeminiImageNode(io.ComfyNode):
             category="Luna-LLM-Tools",
             description=(
                 "Google Gemini image generation and editing with your own "
-                "GEMINI_API_KEY, or on Vertex with VERTEX_API_KEY (no ComfyUI credits, no proxy). Model list is "
-                "queried live from a Gemini key; on Vertex it is a fixed list. Handles multimodal responses — "
+                "GEMINI_API_KEY, or on Vertex with VERTEX_API_KEY (no ComfyUI credits, no proxy). The model "
+                "list is fetched from a Gemini key with refresh_models; on Vertex it is a fixed list. Handles multimodal responses — "
                 "final images, interim 'thought' images and text come out on "
                 "separate outputs."
             ),

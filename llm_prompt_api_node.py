@@ -3992,7 +3992,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Combo.Input("provider", options=providers, default=default_provider,
                                tooltip="Which backend to call. Gemini / Grok / OpenAI / Anthropic = cloud APIs (need an API key in an env var or a .env at the ComfyUI root; Anthropic reads ANTHROPIC_API_KEY and spends your API credit, not the Claude Max subscription). LM Studio = local models through LM Studio's server (127.0.0.1:1234). Strata = local Qwen4 through Strata: the node starts the chosen profile on the run and stops it after (STRATA_CMD and STRATA_HOME in the environment or the .env; it never downloads). Claude (Max), Codex (ChatGPT), Grok (SuperGrok), Gemini (Antigravity) = your subscriptions through their CLIs. Custom = any OpenAI-compatible endpoint (set server_url)."),
                 io.Combo.Input("model_name", options=model_options,
-                               tooltip="Available models. Gemini fetches your account's accessible models. Grok shows the curated list (no /models endpoint). Refreshes when the provider changes."),
+                               tooltip="Available models: the list fetched last, or the built-in names. The refresh button on the node asks the provider for its current models. A saved model that is not in the list still runs."),
                 io.String.Input("server_url", default="",
                                 tooltip="Server address for LM Studio, Strata and Custom. Cloud providers always use their own address, so your key goes only there."),
                 io.Combo.Input("model_filter", options=["all", "text only", "vision", "multimodal"], default="all",
