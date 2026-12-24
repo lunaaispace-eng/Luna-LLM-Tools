@@ -2,9 +2,12 @@
 
 Every connection is refused and its host written down. Keys are made up, no .env is read.
 """
+import asyncio
 import json
 import os
+import shutil
 import socket
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -146,6 +149,12 @@ class Writer(Refused):
         for empty in ("", "<no models available>", "<set server_url and refresh>"):
             self.assertIn("model", self.mod.LLMPromptAPINode.validate_inputs(model_name=empty))
 
+    def test_a_press_shows_its_list_also_where_nothing_can_be_written(self):
+        """The page throws the answer to the press away and asks once more."""
+        with self.answers("gpt-5.6-new"), mock.patch.object(type(self.mod._MODEL_CHECK_FILE), "write_text", side_effect=OSError("read only")):
+            self.mod._listed_models("OpenAI", refresh=True)
+        self.assertEqual(self.mod._listed_models("OpenAI"), ["gpt-5.6-new"])
+
     def test_a_damaged_file_is_no_crash(self):
         for text in ("{", "[]", json.dumps({"_lists": 3}), json.dumps({"_lists": {"OpenAI|x": {"models": 5}}}), json.dumps({"_lists": {"OpenAI|x": None}})):
             with self.subTest(text):
@@ -211,6 +220,64 @@ class GeminiImage(Refused):
     def test_a_saved_model_in_no_list_validates(self):
         self.assertIs(self.gemini.GeminiImageNode.validate_inputs(model="gemini-image-other"), True)
         self.assertIn("model", self.gemini.GeminiImageNode.validate_inputs(model=""))
+
+
+class Validation(Refused):
+    """ComfyUI's own check before a run, with the model typed, wired or missing."""
+    class Switch:
+        RETURN_TYPES = ("COMBO", "*", "STRING")
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {}}
+
+    def verdict(self, node, name, **changed):
+        import execution
+        import nodes
+        inputs = {}
+        for kind in ("required", "optional"):
+            for key, (type_, *more) in node.INPUT_TYPES().get(kind, {}).items():
+                meta = more[0] if more else {}
+                options = type_ if isinstance(type_, list) else meta.get("options")
+                if kind == "required" and (options or "default" in meta):
+                    inputs[key] = meta.get("default", options[0] if options else None)
+        inputs.update(changed)
+        prompt = {"1": {"class_type": "Tested", "inputs": {k: v for k, v in inputs.items() if v is not None}}, "2": {"class_type": "Switch", "inputs": {}}}
+        with mock.patch.dict(nodes.NODE_CLASS_MAPPINGS, {"Tested": node, "Switch": self.Switch}):
+            valid, errors, _ = asyncio.run(execution.validate_inputs("p", prompt, "1", {}))
+        return valid, {e["type"] for e in errors if e["extra_info"].get("input_name") == name}
+
+    def test_comfyui_takes_the_model_as_it_comes(self):
+        for node, name, other in ((self.mod.LLMPromptAPINode, "model_name", "model_filter"), (self.gemini.GeminiImageNode, "model", "aspect_ratio")):
+            with self.subTest(node.__name__):
+                self.assertEqual(self.verdict(node, name), (True, set()))
+                self.assertEqual(self.verdict(node, name, **{name: "a-model-in-no-list"}), (True, set()))
+                for slot in (0, 1):
+                    self.assertEqual(self.verdict(node, name, **{name: ["2", slot]}), (True, set()))         # Wired from a switch.
+                self.assertEqual(self.verdict(node, name, **{name: None}), (False, {"required_input_missing"}))
+                self.assertEqual(self.verdict(node, name, **{name: ""}), (False, {"custom_validation_failed"}))
+                self.assertEqual(self.verdict(node, other, **{other: "nonsense"}), (False, {"value_not_in_list"}))
+
+
+@unittest.skipUnless(shutil.which("node"), "Node runs the page's code")
+class Page(unittest.TestCase):
+    def test_a_press_on_refresh_keeps_the_chosen_model(self):
+        """Another provider brings its own first model. The same provider asked anew does not."""
+        page = lambda name: open(os.path.join(_comfy.ROOT, "web", name), encoding="utf-8").read()
+        api, face = page("llm_prompt_api.js"), page("llm_prompt_api_face.js")
+        code = """const PROVIDERS={P:{fallback:["built-in"]}},shouldShow=()=>true,app={},console={log(){},warn(){}};let lists=["other"];
+        const fetchServerModels=async()=>lists,fetch=async()=>{},fetchInfo=async()=>{},renderFace=()=>{},provOf=()=>"P",updateProviderSpecificVisibility=()=>{};
+        const widget=(n,name)=>n.widgets.find(w=>w.name===name);
+        """ + "function updateModelDropdown(" + api.split("function updateModelDropdown(")[1].split("\n}\n")[0] + "\n}\n" \
+            + "async function refreshModels(" + api.split("async function refreshModels(")[1].split("\n}\n")[0] + "\n}\n" \
+            + "async function refreshList(" + face.split("async function refreshList(")[1].split("\n}\n")[0] + "\n}\n" \
+            + "const onProvider=node=>" + api.split('watch("provider", () => {')[1].split("refreshModels(")[1].split(";")[0].join(["refreshModels(", ";\n"]) + """
+        const make=()=>{const node={setDirtyCanvas(){}};node.widgets=[{name:"provider",value:"P",callback:()=>onProvider(node)},{name:"model_name",value:"chosen",options:{values:[]}}];return node;};
+        const nap=()=>new Promise(r=>setTimeout(r,5));
+        (async()=>{const a=make(),b=make();await refreshList(a);await nap();b.widgets[0].callback();await nap();await refreshList(b);await nap();
+        process.stdout.write(JSON.stringify([a.widgets[1].value,a.widgets[1].options.values,b.widgets[1].value]));})();"""
+        done = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(json.loads(done.stdout or "null"), ["chosen", ["chosen", "other"], "other"], done.stderr[-800:])
 
 
 if __name__ == "__main__":

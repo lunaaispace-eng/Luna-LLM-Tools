@@ -1148,7 +1148,9 @@ def _listed_models(provider: str, server_url: str = "", refresh: bool = False) -
     cfg = PROVIDERS.get(provider) or {}
     base = server_url.strip() if provider == "Custom" else cfg.get("base_url", "")
     if not refresh and cfg and not _on_this_pc(provider, base) and _model_lists_quiet():
-        return _filter_models(provider, _remembered_models(provider, base) or list(cfg.get("fallback_models") or []))
+        # In memory only where the file could not be written.
+        return _filter_models(provider, _remembered_models(provider, base) or _MODEL_LIST_CACHE.get((provider, base))
+                              or list(cfg.get("fallback_models") or []))
     if refresh:
         _MODEL_LIST_CACHE_TS.pop((provider, base), None)
     if cfg.get("native_protocol") == "gemini" and not cfg.get("vertex"):
@@ -2612,9 +2614,11 @@ def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
-# Claude Code takes each of these before its own sign-in (code.claude.com/docs/en/authentication), so one of them in
-# ComfyUI's environment would bill an API. CLAUDE_CODE_OAUTH_TOKEN stays: it is the subscription.
-_CLAUDE_DROP_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+# Claude Code takes each of these before its own sign-in, so one of them in ComfyUI's environment would bill an API or a
+# cloud account (code.claude.com/docs/en/authentication; three more switches seen in the program, 2026-12-24). The custom
+# headers may carry a key. CLAUDE_CODE_OAUTH_TOKEN stays: it is the subscription.
+_CLAUDE_DROP_ENV = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+                    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
                     "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID")
 
 
@@ -4137,9 +4141,10 @@ class LLMPromptAPINode(io.ComfyNode):
     # ------------------------------------------------------------------
 
     @classmethod
-    def validate_inputs(cls, model_name):
-        """A saved workflow keeps its model, also one that is in no list yet. The provider refuses a name it does not have."""
-        if not model_name or model_name.startswith("<"):
+    def validate_inputs(cls, model_name=None):
+        """A saved workflow keeps its model, also one that is in no list yet. The provider refuses a name it does not have.
+        None is a wired or a missing model: ComfyUI knows the first only during the run and reports the second itself."""
+        if model_name is not None and (not model_name or model_name.startswith("<")):
             return "Choose a model first."
         return True
 

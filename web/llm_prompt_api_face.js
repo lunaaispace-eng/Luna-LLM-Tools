@@ -448,7 +448,8 @@ async function refreshList(node, btn) {
     } catch (_) { /* the list below still refreshes from what the server has */ }
     // The provider widget's callback (llm_prompt_api.js) reloads the dropdown.
     const pw = widget(node, "provider");
-    pw?.callback?.(pw.value, app.canvas, node);
+    node.__llmKeepModel = true;
+    try { pw?.callback?.(pw.value, app.canvas, node); } finally { node.__llmKeepModel = false; }
     await fetchInfo(node, true);
     btn?.classList.remove("busy");
     renderFace(node);

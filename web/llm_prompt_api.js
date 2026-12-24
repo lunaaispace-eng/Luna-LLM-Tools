@@ -394,7 +394,8 @@ app.registerExtension({
             };
 
             watch("provider", () => {
-                refreshModels(node);
+                // A press on ↻ (llm_prompt_api_face.js) asks the same provider anew: the chosen model stays.
+                refreshModels(node, node.__llmKeepModel === true);
                 updateProviderSpecificVisibility(node);
             });
             watch("server_url", () => refreshModels(node));

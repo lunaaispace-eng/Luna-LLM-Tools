@@ -15,12 +15,12 @@ Compatible with Luna-LLMPromptAPI
 (or the GGUF node) wires straight into it — write the prompt with Gemini,
 render it with Gemini, one key, one .env, no glue nodes.
 
-Model list is live
-------------------
-The model combo is built from ListModels on YOUR key, cached to
-`.gemini_models.json` beside this file and refreshed every 24h (or on demand
-via the `refresh_models` toggle). New Google image models appear on their own;
-nothing is hardcoded except a fallback list for when the network is down.
+Model list
+----------
+The model combo shows the list `refresh_models` fetched last (ListModels on
+YOUR key, kept in `.gemini_models.json` beside this file), or a built-in list
+until then. Nothing asks Google on its own. With LUNA_MODEL_LISTS=auto the
+list is fetched anew every 24h.
 
 Multimodal — the part most wrappers get wrong
 ---------------------------------------------
@@ -470,7 +470,7 @@ class GeminiImageNode(io.ComfyNode):
                             "and its loader's @ names, @imageN is the loader's card N instead."),
                 io.Combo.Input(
                     "model", options=model_options, default="auto",
-                    tooltip="Live list from ListModels on your key, cached 24h. "
+                    tooltip="The list refresh_models fetched last, or the built-in names. "
                             "'auto' picks the best installed: Nano Banana 3 > 3 Pro Image > Nano Banana "
                             "2.1 > 3.1 Flash Image > 3.1 Flash Lite > 2.5 Flash Image "
                             "(shuts down 2027-03-15). A shut-down model a saved workflow "
@@ -700,9 +700,10 @@ class GeminiImageNode(io.ComfyNode):
     # -- execute ------------------------------------------------------------
 
     @classmethod
-    def validate_inputs(cls, model):
-        """A saved workflow keeps its model, also one that is in no list. Google refuses a name it does not have."""
-        return True if model else "Choose a model first."
+    def validate_inputs(cls, model=None):
+        """A saved workflow keeps its model, also one that is in no list. Google refuses a name it does not have.
+        None is a wired or a missing model: ComfyUI knows the first only during the run and reports the second itself."""
+        return "Choose a model first." if model == "" else True
 
     @classmethod
     def execute(cls, prompt, model, aspect_ratio, resolution, batch_count, seed,
