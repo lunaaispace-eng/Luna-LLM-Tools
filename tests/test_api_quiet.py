@@ -5,6 +5,7 @@ Every connection is refused and its host written down. Keys are made up, no .env
 import json
 import os
 import socket
+import time
 import unittest
 from unittest import mock
 
@@ -15,7 +16,7 @@ CLOUD = {"generativelanguage.googleapis.com", "api.x.ai", "api.openai.com", "api
 ASKED = ("Gemini", "Grok (xAI)", "OpenAI", "Anthropic")
 
 
-class Quiet(unittest.TestCase):
+class Refused(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = _comfy.load("llm_prompt_api_node")
@@ -49,6 +50,9 @@ class Quiet(unittest.TestCase):
     def auto(self, value="auto"):
         return mock.patch.dict(os.environ, {"LUNA_MODEL_LISTS": value})
 
+
+class Writer(Refused):
+    """Luna-LLMPromptAPI: only its refresh button asks."""
     def answers(self, *models):
         """The provider answers with these names."""
         return mock.patch.object(self.mod, "_fetch_models_from_server", mock.Mock(return_value=list(models)))
@@ -166,6 +170,47 @@ class Quiet(unittest.TestCase):
         self.assertEqual(set(self.mod._gemini_hidden_models()), {"gemini-3.5-flash"})
         self.forget()
         self.assertIn("gpt-5.6-new", self.mod._listed_models("OpenAI"))
+
+
+class GeminiImage(Refused):
+    """Luna-GeminiImage: only its refresh_models asks."""
+    def setUp(self):
+        super().setUp()
+        self.file = self.gemini.MODEL_CACHE_FILE
+        self.file.unlink(missing_ok=True)
+        self.addCleanup(self.file.unlink, missing_ok=True)
+        for patch in (mock.patch.object(self.gemini, "_route", lambda: ("gemini", "k")), mock.patch.object(self.gemini, "_fetch_image_models", self.fetch)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def fetch(self, key, timeout=15.0):
+        self.hosts.add("google")
+        return ["gemini-image-new"]
+
+    def save(self, days):
+        self.file.write_text(json.dumps({"fetched_at": time.time() - days * 86400, "models": ["gemini-image-kept"]}), encoding="utf-8")
+
+    def test_an_old_list_is_kept_and_nobody_asked(self):
+        self.save(30)
+        self.gemini.GeminiImageNode.define_schema()
+        self.assertEqual((self.gemini._available_models(), self.hosts), (["gemini-image-kept"], set()))
+
+    def test_without_a_list_the_built_in_names_stand(self):
+        self.assertEqual((self.gemini._available_models(), self.hosts), (list(self.gemini.FALLBACK_IMAGE_MODELS), set()))
+
+    def test_refresh_models_asks(self):
+        self.save(30)
+        self.assertEqual((self.gemini._available_models(force=True), self.hosts), (["gemini-image-new"], {"google"}))
+        self.assertEqual(self.gemini._available_models(), ["gemini-image-new"])
+
+    def test_with_auto_an_old_list_is_fetched_anew(self):
+        self.save(30)
+        with self.auto():
+            self.assertEqual((self.gemini._available_models(), self.hosts), (["gemini-image-new"], {"google"}))
+
+    def test_a_saved_model_in_no_list_validates(self):
+        self.assertIs(self.gemini.GeminiImageNode.validate_inputs(model="gemini-image-other"), True)
+        self.assertIn("model", self.gemini.GeminiImageNode.validate_inputs(model=""))
 
 
 if __name__ == "__main__":

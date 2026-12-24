@@ -315,9 +315,18 @@ def _write_cache(models: list[str]) -> None:
         print(f"[Luna-GeminiImage] Could not write model cache: {e}")
 
 
+def _quiet() -> bool:
+    """Google is asked only through refresh_models, unless LUNA_MODEL_LISTS=auto (Luna-LLMPromptAPI, 2026-12-24)."""
+    try:
+        from .llm_prompt_api_node import _model_lists_quiet
+        return _model_lists_quiet()
+    except Exception:
+        return True
+
+
 def _available_models(force: bool = False) -> list[str]:
-    """Cached-with-TTL live model list. Never raises — falls back to the
-    hardcoded list so the node still loads with no network / no key."""
+    """The saved model list, fetched with `force`, or once a day with LUNA_MODEL_LISTS=auto. Never raises — falls back
+    to the hardcoded list so the node still loads with no network / no key."""
     route, key = _route()
     if route == "vertex":
         return list(VERTEX_IMAGE_MODELS)
@@ -325,7 +334,7 @@ def _available_models(force: bool = False) -> list[str]:
     fresh = cached and (time.time() - fetched_at) < MODEL_CACHE_TTL
     if fresh and not force:
         return cached
-    if key:
+    if key and (force or not _quiet()):
         try:
             live = _fetch_image_models(key)
             if live:
@@ -689,6 +698,11 @@ class GeminiImageNode(io.ComfyNode):
         return finals, thoughts, texts, thought_texts
 
     # -- execute ------------------------------------------------------------
+
+    @classmethod
+    def validate_inputs(cls, model):
+        """A saved workflow keeps its model, also one that is in no list. Google refuses a name it does not have."""
+        return True if model else "Choose a model first."
 
     @classmethod
     def execute(cls, prompt, model, aspect_ratio, resolution, batch_count, seed,
