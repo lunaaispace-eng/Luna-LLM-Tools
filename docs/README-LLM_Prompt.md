@@ -262,8 +262,9 @@ Like the local node, the API node shows a compact face; every other setting live
 - **Provider buttons** with a dot: green means ready (key found, LM Studio's server up, CLI found; for Strata,
   `strata.cmd` and at least one profile found).
 - **Model card**: what the model can do (vision, video + audio, reasoning options); for LM Studio also the
-  quant, size and whether it is loaded. **↻** refreshes the model list — for Gemini it also re-checks every
-  listed model (about 20 tiny calls, under $0.01) and hides retired ones.
+  quant, size and whether it is loaded. **↻** asks the provider for its models — for Gemini it also re-checks every
+  listed model (about 20 tiny calls, under $0.01) and hides retired ones. Nothing else asks a cloud provider for its
+  models: see [When a provider is contacted](#when-a-provider-is-contacted).
 - **Prompt quality**: `Fast`, `Normal`, `Quality`, `Ultra` set the reasoning level the provider gets. Each card
   shows what it sends for the chosen model; a dimmed card is the same as the one before it.
 
@@ -312,7 +313,7 @@ Workflows saved with older versions of the node load with their values in the ri
 | `Anthropic` | The Anthropic Messages API (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. Effort comes from `reasoning_effort` / `quality`; the sampling sliders are not sent (current Claude models reject them). | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
 | `Strata` | Local Qwen4 through [Strata](https://github.com/Niko1221/Strata): the node starts the chosen profile on the run (`strata serve`, OpenAI-compatible at `http://127.0.0.1:8093/v1`) and stops it after. | None. Needs `STRATA_CMD` and `STRATA_HOME` (below). |
-| `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. | The CLI's own login. |
+| `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. If ComfyUI's environment holds `ANTHROPIC_API_KEY`, this route starts without it, so the key is never billed here. | The CLI's own login. |
 | `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox, as a bare writer: the preset replaces Codex's own instructions, and your Codex config, skills, memories and web search stay out; the OpenAI API key is hidden from it. | The CLI's own login. |
 | `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
 | `Gemini (Antigravity)` | Your Gemini **subscription** through the Antigravity CLI (`agy`), as a bare writer with no tools (only `view_file` for images and audio); the Gemini API key is hidden from it. | The CLI's own login. |
@@ -449,6 +450,15 @@ Fallback `.env` location:
 ComfyUI/custom_nodes/Luna-LLM-Tools/.env
 ```
 
+#### When a provider is contacted
+
+- A cloud provider is contacted when you run the node, press **↻**, or turn on `refresh_models` on `Luna-GeminiImage`.
+  Starting ComfyUI and opening a workflow contact nobody. LM Studio and other servers on this computer are asked as needed.
+- A fetched list is remembered in `.api_models_check.json` in the node folder. Until the first **↻** the built-in names show.
+- A saved workflow keeps its model, also one that is in no list.
+- `LUNA_MODEL_LISTS=auto`, in the environment or in `ComfyUI/.env`, asks every provider you have a key for at each start,
+  and the chosen one whenever a workflow opens. This was the behaviour before.
+
 API-specific controls (in ⚙, shown per provider) include:
 
 `server_url` shows only for LM Studio, Strata and Custom. Cloud providers (Gemini, Vertex, Grok, OpenAI, Anthropic) always use their own address, so your key goes only there.
@@ -489,10 +499,10 @@ min_p, repeat_penalty, context_length, unload_after_run   (LM Studio; Strata: al
 - The `prompt` input is a plain string, so the text output of `Luna-LLMPromptAPI` wires straight into it: write the
   prompt with Gemini, render it with Gemini.
 
-**Model list is live.**
-- The dropdown is built from `ListModels` on your own key and cached for 24 hours in `.gemini_models.json`; new Google
-  image models appear on their own.
-- `refresh_models` forces a re-query, and `model: auto` picks the best one your key can see.
+**Model list.**
+- `refresh_models` asks Google for the image models your key can see and keeps them in `.gemini_models.json`. Until then the
+  built-in names show. With `LUNA_MODEL_LISTS=auto` the list is fetched anew once a day.
+- After a refresh, reload the browser page to see new names, and `model: auto` picks the best one your key can see.
 
 Google's current image models (image-generation, pricing and deprecations pages, read 2026-12-04):
 

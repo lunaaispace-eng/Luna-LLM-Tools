@@ -15,12 +15,12 @@ Compatible with Luna-LLMPromptAPI
 (or the GGUF node) wires straight into it — write the prompt with Gemini,
 render it with Gemini, one key, one .env, no glue nodes.
 
-Model list is live
-------------------
-The model combo is built from ListModels on YOUR key, cached to
-`.gemini_models.json` beside this file and refreshed every 24h (or on demand
-via the `refresh_models` toggle). New Google image models appear on their own;
-nothing is hardcoded except a fallback list for when the network is down.
+Model list
+----------
+The model combo shows the list `refresh_models` fetched last (ListModels on
+YOUR key, kept in `.gemini_models.json` beside this file), or a built-in list
+until then. Nothing asks Google on its own. With LUNA_MODEL_LISTS=auto the
+list is fetched anew every 24h.
 
 Multimodal — the part most wrappers get wrong
 ---------------------------------------------
@@ -315,9 +315,18 @@ def _write_cache(models: list[str]) -> None:
         print(f"[Luna-GeminiImage] Could not write model cache: {e}")
 
 
+def _quiet() -> bool:
+    """Google is asked only through refresh_models, unless LUNA_MODEL_LISTS=auto (Luna-LLMPromptAPI, 2026-12-24)."""
+    try:
+        from .llm_prompt_api_node import _model_lists_quiet
+        return _model_lists_quiet()
+    except Exception:
+        return True
+
+
 def _available_models(force: bool = False) -> list[str]:
-    """Cached-with-TTL live model list. Never raises — falls back to the
-    hardcoded list so the node still loads with no network / no key."""
+    """The saved model list, fetched with `force`, or once a day with LUNA_MODEL_LISTS=auto. Never raises — falls back
+    to the hardcoded list so the node still loads with no network / no key."""
     route, key = _route()
     if route == "vertex":
         return list(VERTEX_IMAGE_MODELS)
@@ -325,7 +334,7 @@ def _available_models(force: bool = False) -> list[str]:
     fresh = cached and (time.time() - fetched_at) < MODEL_CACHE_TTL
     if fresh and not force:
         return cached
-    if key:
+    if key and (force or not _quiet()):
         try:
             live = _fetch_image_models(key)
             if live:
@@ -444,8 +453,8 @@ class GeminiImageNode(io.ComfyNode):
             category="Luna-LLM-Tools",
             description=(
                 "Google Gemini image generation and editing with your own "
-                "GEMINI_API_KEY, or on Vertex with VERTEX_API_KEY (no ComfyUI credits, no proxy). Model list is "
-                "queried live from a Gemini key; on Vertex it is a fixed list. Handles multimodal responses — "
+                "GEMINI_API_KEY, or on Vertex with VERTEX_API_KEY (no ComfyUI credits, no proxy). The model "
+                "list is fetched from a Gemini key with refresh_models; on Vertex it is a fixed list. Handles multimodal responses — "
                 "final images, interim 'thought' images and text come out on "
                 "separate outputs."
             ),
@@ -461,7 +470,7 @@ class GeminiImageNode(io.ComfyNode):
                             "and its loader's @ names, @imageN is the loader's card N instead."),
                 io.Combo.Input(
                     "model", options=model_options, default="auto",
-                    tooltip="Live list from ListModels on your key, cached 24h. "
+                    tooltip="The list refresh_models fetched last, or the built-in names. "
                             "'auto' picks the best installed: Nano Banana 3 > 3 Pro Image > Nano Banana "
                             "2.1 > 3.1 Flash Image > 3.1 Flash Lite > 2.5 Flash Image "
                             "(shuts down 2027-03-15). A shut-down model a saved workflow "
@@ -689,6 +698,12 @@ class GeminiImageNode(io.ComfyNode):
         return finals, thoughts, texts, thought_texts
 
     # -- execute ------------------------------------------------------------
+
+    @classmethod
+    def validate_inputs(cls, model=None):
+        """A saved workflow keeps its model, also one that is in no list. Google refuses a name it does not have.
+        None is a wired or a missing model: ComfyUI knows the first only during the run and reports the second itself."""
+        return "Choose a model first." if model == "" else True
 
     @classmethod
     def execute(cls, prompt, model, aspect_ratio, resolution, batch_count, seed,
