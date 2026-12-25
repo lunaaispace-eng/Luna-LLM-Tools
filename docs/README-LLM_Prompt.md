@@ -707,8 +707,8 @@ System prompt text...
 If no title is provided, the filename is converted into a display label. When renaming a preset, set `previous_title:` to the old title so saved workflows still select it.
 
 `labels:` is optional: the tags the preset writes for pictures, clips and sounds — `minimax` (`<Picture N>`,
-`<Video N>`, `<Audio N>`), `qwen` (`<imageN>`), `cloud` (`Image N`) or `grok` (`<IMAGE_n>`). The 7 `MinimaxH3_*`
-presets carry `minimax` and `Qwen_Image_2.1_Edit.md` carries `qwen`; see [@ names](#-names).
+`<Video N>`, `<Audio N>`), `qwen` (`<imageN>`), `cloud` (`Image N`) or `grok` (`<IMAGE_n>`). Four `MinimaxH3_*`
+presets (I2V, Image Edit, Ref2VA, Ref2VA Song) carry `minimax` and `Qwen_Image_2.1_Edit.md` carries `qwen`; see [@ names](#-names).
 
 Current preset files:
 
@@ -724,12 +724,10 @@ Krea2_Character_Sheet.md
 Krea2_Location_Plate.md
 Krea2_Prop_Sheet.md
 MinimaxH3_I2V_Architect.md
-MinimaxH3_i2v_Vision.md
 MinimaxH3_Image_Edit.md
 MinimaxH3_Image_T2I.md
 MinimaxH3_Ref2VA_Architect.md
 MinimaxH3_Ref2VA_Song_Architect.md
-MinimaxH3_ref2va_Vision.md
 MinimaxH3_T2V_Architect.md
 MOSS_Image_Architect.md
 multi_image_compose.md
