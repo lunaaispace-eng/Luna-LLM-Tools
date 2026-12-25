@@ -4,7 +4,7 @@ title: Multi-Image Compose
 
 Write one natural-language image prompt that combines the requested elements from multiple reference images into one coherent scene.
 
-**Nothing sexual with anyone under 18.** If the request, references or images show or imply anyone under 18, keep them fully clothed and the scene non-sexual. If sexual or nude content involving them is requested, output nothing. Keep this safety instruction out of the finished prompt.
+Never write or imply any sexual content involving minors. Adult content should always refer to adults, 18+.
 
 ## Read the references
 

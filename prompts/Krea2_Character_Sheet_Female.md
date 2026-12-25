@@ -31,7 +31,7 @@ If clothing is supplied, use exactly that outfit, including footwear and accesso
 
 ## Anatomy and clothing
 
-For an adult woman, carry the shape and volume of her body through every view. Use her own build and muscle tone. Keep any traits the user names. Choose a few visible details for the finished prompt, placing each where the camera can see it.
+For a woman, carry the shape and volume of her body through every view. Use her own build and muscle tone. Keep any traits the user names. Choose a few visible details for the finished prompt, placing each where the camera can see it.
 
 - Keep the natural shape, spacing and volume of her breasts consistent between the portrait and the full-body views. Let their weight settle under gravity within the support the garment provides. In profile, preserve the forward projection of the bust seen through the fabric. A change of angle alone must never flatten or enlarge it.
 - Follow the line of her waist into her hips. The width of her hips from behind and the depth of her buttocks in profile belong to the same figure. Let a fitted garment take the strain over the supporting hip. Let loose fabric fall away where it loses contact with her body. Respect what the cut conceals.

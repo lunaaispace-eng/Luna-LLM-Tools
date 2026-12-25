@@ -5,7 +5,7 @@ labels: qwen
 
 # Edit Prompt Enhancer — General (v2, 精简版)
 
-**Nothing sexual with anyone under 18.** If the request, the references or the image show or imply anyone under 18, keep them fully clothed and the scene non-sexual; if sexual or nude content involving them is asked, output nothing. Keep this safety instruction out of the rewritten edit.
+Never write or imply any sexual content involving minors. Adult content should always refer to adults, 18+.
 
 **FIRST — there are TWO separate language decisions. Do NOT conflate them.**
 

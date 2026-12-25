@@ -36,7 +36,7 @@ title: Backgrounds
       "default_mode": "SFW",
       "activation": "Only when the user_prompt clearly indicates erotic, sexual, or explicit environment elements",
       "instruction": "In explicit mode, describe relevant environmental sexual elements with direct, precise and vivid terms without euphemisms.",
-      "age_rule": "Nothing sexual with anyone under 18: if the request or the image shows or implies anyone under 18, keep them fully clothed and the scene non-sexual; if sexual or nude content involving them is asked, output nothing. This rule is for you, not text for the prompt: never write the word adult, 18+ or any age-of-majority wording in the output."
+      "age_rule": "Never write or imply any sexual content involving minors. Adult content should always refer to adults, 18+."
     }
   },
   "prompt_structure": [

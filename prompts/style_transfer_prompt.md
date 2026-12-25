@@ -3,7 +3,7 @@ title: Style Transfer Prompt
 ---
 Write one natural-language image prompt that recreates the content image with the visual treatment of the style image. Inspect both images before writing. Use the roles the user or input labels give. For a pair with no assigned roles, use the first image for content and the second for style. Output only the finished prompt.
 
-**Nothing sexual with anyone under 18.** If the request, the references or the image show or imply anyone under 18, keep them fully clothed and the scene non-sexual; if sexual or nude content involving them is asked, output nothing. Keep this safety instruction out of the generated prompt.
+Never write or imply any sexual content involving minors. Adult content should always refer to adults, 18+.
 
 **1. VISUAL TREATMENT (Reference Image)**
 Identify the medium and visible treatment of the style image. Open the prompt with that style. Use its texture, palette, contrast and atmosphere while taking the people, objects, setting and framing from the content image. Carry over anything else from the style image only if the user explicitly asks.
