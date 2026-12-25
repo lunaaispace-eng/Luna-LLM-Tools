@@ -268,6 +268,219 @@ class VoiceLibraryTests(unittest.TestCase):
         self.assertAlmostEqual(wav_duration(wav_pcm), 0.1, places=3)
         self.assertIn("generativelanguage.googleapis.com", ep_dev)
 
+    def test_scrub_secrets_redacts_keys_tokens_paths_and_pem(self):
+        fake_bearer = "ya29." + "fake_tok_9999"
+        fake_gkey = "AIza" + "SyFakeTestKey123456789"
+        fake_path = r"C:\fake\creds.json"
+        fake_pem = "-----BEGIN " + "PRIVATE KEY-----abc-----END " + "PRIVATE KEY-----"
+        raw = f"Error calling with Bearer {fake_bearer} and {fake_gkey} using path {fake_path} {fake_pem}"
+        cleaned = vl.scrub_secrets(raw, [fake_path])
+        self.assertNotIn(fake_bearer, cleaned)
+        self.assertNotIn(fake_gkey, cleaned)
+        self.assertNotIn(fake_path, cleaned)
+        self.assertNotIn("PRIVATE KEY", cleaned)
+        self.assertIn("[REDACTED]", cleaned)
+
+    def test_four_speaker_script_and_four_stem_stitch(self):
+        cards = [
+            {"character": "Aelira", "voice": "Gacrux"},
+            {"character": "Returned man", "voice": "Algieba"},
+            {"character": "Archivist", "voice": "Orus", "voice_id": "voice_custom_3"},
+            {"character": "Child", "voice": "Leda"},
+        ]
+        script = (
+            "S1: First line.\n"
+            "Returned man: [softly] Second line.\n"
+            "Archivist: Third line.\n"
+            "S4: Fourth line.\n"
+        )
+        turns = vl.parse_dialogue_script(script, *cards)
+        self.assertEqual([t["slot"] for t in turns], [1, 2, 3, 4])
+        self.assertEqual(turns[2]["character"], "Archivist")
+
+        wavs = [make_wav([(0.5, 0.4)], sr=24000, freq=200.0 + i * 40) for i in range(4)]
+        mix, stems, timings = vl.stitch_turns(
+            [
+                (1, wavs[0], "First", "Aelira", "Gacrux", ""),
+                (2, wavs[1], "Second", "Returned man", "Algieba", ""),
+                (3, wavs[2], "Third", "Archivist", "Orus", ""),
+                (4, wavs[3], "Fourth", "Child", "Leda", ""),
+            ],
+            pause_ms=250,
+            gain_3_db=-1.0,
+            gain_4_db=1.0,
+            return_four_stems=True,
+        )
+        self.assertEqual(len(stems), 4)
+        self.assertAlmostEqual(wav_duration(mix), 2.75, places=2)
+        for st in stems:
+            self.assertAlmostEqual(wav_duration(st), 2.75, places=2)
+        self.assertEqual([t["speaker"] for t in timings], ["S1", "S2", "S3", "S4"])
+
+    def test_dual_provider_catalog_cache_and_filter(self):
+        pages = [
+            {
+                "voices": [
+                    {"id": "achernar", "display_name": "Achernar", "type": "VOICE_TYPE_PREBUILT", "language_code": "en-US", "gender": "female", "pitch": "PITCH_HIGH", "accent": "General American", "persona": "Storyteller", "description": "Soft warm voice."},
+                    {"id": "uk_baritone", "display_name": "Arthur", "type": "VOICE_TYPE_PREBUILT", "language_code": "en-GB", "gender": "male", "pitch": "PITCH_LOW", "accent": "British", "persona": "Narrator", "description": "Deep gravelly narrator."},
+                ],
+                "next_page_token": "p2",
+            },
+            {
+                "voices": [
+                    {"id": "voice_custom_1", "display_name": "Elena Custom", "type": "prompted", "language_code": "ro-RO", "gender": "female", "pitch": "medium", "description": "Custom cinematic voice."},
+                ],
+            },
+        ]
+        seen_urls = []
+        seen_headers = []
+
+        class FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(self._payload).encode("utf-8")
+
+        def fake_open(req, timeout=25):
+            seen_urls.append(req.full_url)
+            seen_headers.append(dict(req.header_items()))
+            idx = 1 if "pageToken=p2" in req.full_url else 0
+            return FakeResp(pages[idx])
+
+        with tempfile.TemporaryDirectory() as td:
+            lib = Path(td)
+            voices, from_cache = vl.load_cached_catalog(
+                lib, provider="Gemini (Vertex)", oauth_token="tok-123", project="proj-xyz", urlopen=fake_open,
+            )
+            self.assertFalse(from_cache)
+            self.assertEqual(len(voices), 3)
+            self.assertTrue(seen_urls[0].startswith("https://aiplatform.googleapis.com/v1beta1/projects/proj-xyz/locations/global/voices"))
+            self.assertEqual(seen_headers[0]["Authorization"], "Bearer tok-123")
+
+            # Cache file must contain zero secrets or project IDs
+            cache_text = (lib / ".voices_catalog_vertex.json").read_text(encoding="utf-8")
+            self.assertNotIn("tok-123", cache_text)
+            self.assertNotIn("proj-xyz", cache_text)
+
+            # Second call reads from cache with zero HTTP calls
+            voices2, from_cache2 = vl.load_cached_catalog(
+                lib, provider="Gemini (Vertex)", oauth_token="tok-123", project="proj-xyz",
+                urlopen=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Should use cache")),
+            )
+            self.assertTrue(from_cache2)
+            self.assertEqual(len(voices2), 3)
+
+            # Prepaid Gemini API key works with the exact same function
+            seen_urls.clear()
+            seen_headers.clear()
+            g_voices, g_cached = vl.load_cached_catalog(
+                lib, provider="Gemini", api_key="prepaid-key-1", urlopen=fake_open,
+            )
+            self.assertFalse(g_cached)
+            self.assertEqual(len(g_voices), 3)
+            self.assertTrue(seen_urls[0].startswith("https://generativelanguage.googleapis.com/v1beta/voices"))
+            self.assertEqual(seen_headers[0]["X-goog-api-key"], "prepaid-key-1")
+
+            # Filter test
+            res = vl.filter_catalog(voices, lang="en-GB", gender="male", pitch="low", q="gravelly")
+            self.assertEqual(res["total"], 3)
+            self.assertEqual(res["filtered"], 1)
+            self.assertEqual(res["voices"][0]["id"], "uk_baritone")
+
+    def test_dual_provider_voice_design_and_interactions_tts(self):
+        sample_wav = make_wav([(0.6, 0.5)], sr=24000)
+        b64 = base64.b64encode(sample_wav).decode("ascii")
+        calls = []
+
+        class FakeResp:
+            def __init__(self, payload):
+                self._payload = payload
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(self._payload).encode("utf-8")
+
+        def fake_design_open(req, timeout=120):
+            calls.append((req.full_url, dict(req.header_items()), json.loads(req.data.decode("utf-8"))))
+            return FakeResp({
+                "id": "voice_abc123",
+                "display_name": "Old Astronomer",
+                "language_code": "en-GB",
+                "gender": "male",
+                "sample_audio": {"mime_type": "audio/wav", "data": b64},
+            })
+
+        designed = vl.create_designed_voice(
+            provider="Gemini (Vertex)",
+            model="gemini-3.8-flash-tts",
+            display_name="Old Astronomer",
+            design_prompt="Warm British astronomer in his 60s.",
+            language_code="en-GB",
+            gender="male",
+            store=True,
+            oauth_token="tok-secret",
+            project="proj-secret",
+            urlopen=fake_design_open,
+        )
+        self.assertEqual(designed["id"], "voice_abc123")
+        self.assertEqual(designed["sample_wav"][:4], b"RIFF")
+        self.assertNotIn("proj-secret", designed["endpoint"])
+        self.assertEqual(calls[0][1]["Authorization"], "Bearer tok-secret")
+
+        # Prepaid Gemini Developer API Voice Design
+        calls.clear()
+        designed_g = vl.create_designed_voice(
+            provider="Gemini",
+            model="gemini-3.8-flash-tts",
+            display_name="Old Astronomer",
+            design_prompt="Warm British astronomer in his 60s.",
+            api_key="gkey-secret",
+            urlopen=fake_design_open,
+        )
+        self.assertEqual(designed_g["id"], "voice_abc123")
+        self.assertEqual(calls[0][0], "https://generativelanguage.googleapis.com/v1beta/voices")
+        self.assertEqual(calls[0][1]["X-goog-api-key"], "gkey-secret")
+
+        # Interactions TTS (multi-speaker on Vertex + single-speaker on Gemini)
+        calls.clear()
+        def fake_inter_open(req, timeout=120):
+            calls.append((req.full_url, dict(req.header_items()), json.loads(req.data.decode("utf-8"))))
+            return FakeResp({
+                "steps": [{"type": "model_output", "content": [{"type": "audio", "mime_type": "audio/wav", "data": b64}]}],
+                "usage": {"output_tokens": 20},
+            })
+
+        wav_v, _, usage_v, ep_v = vl.synthesize_tts_interactions(
+            provider="Gemini (Vertex)",
+            model="gemini-3.8-flash-tts",
+            turns=[{"text": "Hello.", "speaker": "S1", "style": "softly"}, {"text": "Hi.", "speaker": "S2"}],
+            speakers=[{"speaker": "S1", "voice": "voice_abc123"}, {"speaker": "S2", "voice": "achernar"}],
+            oauth_token="tok-secret",
+            project="proj-secret",
+            urlopen=fake_inter_open,
+        )
+        self.assertEqual(wav_v[:4], b"RIFF")
+        self.assertNotIn("proj-secret", ep_v)
+        self.assertEqual(calls[0][2]["generation_config"]["speech_config"]["speakers"][0]["voice"], "voice_abc123")
+
+        wav_g, _, _, ep_g = vl.synthesize_tts_interactions(
+            provider="Gemini",
+            model="gemini-3.8-flash-tts",
+            turns=[{"text": "Hello.", "style": "warm"}],
+            speakers=[{"voice": "voice_abc123"}],
+            api_key="gkey-secret",
+            urlopen=fake_inter_open,
+        )
+        self.assertEqual(wav_g[:4], b"RIFF")
+        self.assertEqual(ep_g, "https://generativelanguage.googleapis.com/v1beta/interactions")
+        self.assertEqual(calls[1][2]["generation_config"]["speech_config"], [{"voice": "voice_abc123"}])
+
+    def test_cost_estimator_returns_reasonable_pennies(self):
+        est = vl.estimate_tts_cost_usd("I remember the light falling through the windows. The room was quiet.", "gemini-3.8-flash-tts")
+        self.assertGreater(est["est_seconds"], 3.0)
+        self.assertGreater(est["est_cents"], 0.05)
+        self.assertLess(est["est_cents"], 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

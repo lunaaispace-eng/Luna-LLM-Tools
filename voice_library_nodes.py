@@ -40,12 +40,13 @@ except Exception:  # pragma: no cover
     web = None
     server = None
 
-MODES_LIBRARY = ["Use Saved Voice", "Create & Save Voice"]
+MODES_LIBRARY = ["Use Saved Voice", "Create & Save Voice", "Design & Save Voice"]
 REF_LENGTHS = ["auto (full solo / 5s duo)", "full", "5s_trim"]
 MODES_DIALOGUE = [
     "1 Character",
     "2 Characters (Per-Line Stitch)",
     "2 Characters (Native Multi-Speaker)",
+    "3-4 Characters (Per-Line Stitch)",
 ]
 
 
@@ -71,6 +72,133 @@ def _resolve_tts_credentials(provider: str) -> tuple[str, str]:
                 return env[name].strip(), ""
         raise RuntimeError("Gemini requires GEMINI_API_KEY in environment or ComfyUI .env.")
     raise ValueError(f"Unsupported TTS provider: {provider!r}")
+
+
+def _auth_capabilities() -> dict[str, bool]:
+    """Return safe boolean credential capabilities — never returns paths, keys, emails, or project IDs."""
+    env = _merged_env()
+    has_vertex_key = bool(env.get("VERTEX_API_KEY", "").strip())
+    has_gemini_key = any(bool(env.get(k, "").strip()) for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_API_KEY"))
+    has_vertex_oauth = False
+    creds_path = env.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+    if creds_path:
+        try:
+            luna_safe_io.refuse_unc(creds_path)
+            p = Path(creds_path).expanduser()
+            if p.is_file():
+                meta = json.loads(p.read_text(encoding="utf-8"))
+                has_vertex_oauth = isinstance(meta, dict) and meta.get("type") == "service_account"
+        except Exception:
+            has_vertex_oauth = False
+    if not has_vertex_oauth:
+        appdata = os.environ.get("APPDATA", "")
+        if appdata and (Path(appdata) / "gcloud" / "application_default_credentials.json").is_file():
+            has_vertex_oauth = True
+    return {
+        "has_vertex_oauth": has_vertex_oauth,
+        "has_vertex_key": has_vertex_key,
+        "has_gemini_key": has_gemini_key,
+    }
+
+
+def _resolve_voices_auth(provider: str) -> dict[str, str]:
+    """Resolve auth credentials for Voices API / Interactions API on Vertex OAuth2 or prepaid Gemini API."""
+    env = _merged_env()
+    if provider == "Gemini (Vertex)":
+        creds_path = env.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        project = env.get("VERTEX_PROJECT", "").strip()
+        token, resolved_proj = vl.get_vertex_oauth_token(creds_path=creds_path, project_override=project)
+        return {"provider": provider, "oauth_token": token, "project": resolved_proj, "api_key": ""}
+    if provider == "Gemini":
+        key, _ = _resolve_tts_credentials("Gemini")
+        return {"provider": provider, "oauth_token": "", "project": "", "api_key": key}
+    raise ValueError(f"Unsupported TTS provider: {provider!r}")
+
+
+def _synthesize_single_or_multi(
+    *,
+    provider: str,
+    model: str,
+    turns: list[dict],
+    speakers: list[dict],
+    region: str = "global",
+) -> tuple[bytes, str, dict, str]:
+    """Route TTS synthesis cleanly across Vertex OAuth2, Vertex API key, and prepaid Gemini API key.
+
+    - Vertex AI (`Gemini (Vertex)`): `v1beta1` `generateContent` with OAuth2 supports ALL voices
+      (classic 30, extended 2,150+, and designed `voice_...` IDs); falls back to `VERTEX_API_KEY`
+      for classic 30 prebuilt voices when no Service Account / ADC is configured.
+    - Prepaid Gemini API (`Gemini`): uses `v1beta/interactions` for extended/designed voices and
+      `v1beta/models/...:generateContent` for classic 30 voices.
+    """
+    all_classic = all(vl.is_classic_prebuilt_voice(str(s.get("voice") or "")) for s in speakers)
+    caps = _auth_capabilities()
+
+    text_parts: list[dict] = []
+    for t in turns:
+        meta: dict[str, str] = {}
+        if t.get("speaker"):
+            meta["speaker"] = str(t["speaker"])
+        if t.get("style"):
+            meta["style"] = str(t["style"])
+        text_parts.append({"text": str(t.get("text") or ""), **({"speechMetadata": meta} if meta else {})})
+
+    if len(speakers) == 1 and not speakers[0].get("speaker"):
+        speech_cfg: dict = {"voiceConfig": {"voice": str(speakers[0]["voice"])}}
+    else:
+        speech_cfg = {
+            "multiSpeakerVoiceConfig": {
+                "speakerVoiceConfigs": [
+                    {"speaker": str(s["speaker"]), "voiceConfig": {"voice": str(s["voice"])}}
+                    for s in speakers
+                ]
+            }
+        }
+
+    if provider == "Gemini (Vertex)":
+        use_oauth = (not all_classic) or (not caps["has_vertex_key"] and caps["has_vertex_oauth"])
+        if use_oauth:
+            auth = _resolve_voices_auth(provider)
+            return vl.synthesize_tts(
+                provider=provider,
+                model=model,
+                text_parts=text_parts,
+                speech_config=speech_cfg,
+                oauth_token=auth["oauth_token"],
+                project=auth["project"],
+                region=region,
+            )
+        api_key, project = _resolve_tts_credentials(provider)
+        return vl.synthesize_tts(
+            provider=provider,
+            model=model,
+            text_parts=text_parts,
+            speech_config=speech_cfg,
+            api_key=api_key,
+            project=project,
+            region=region,
+        )
+
+    # Prepaid Gemini Developer API ("Gemini")
+    if not all_classic:
+        auth = _resolve_voices_auth(provider)
+        return vl.synthesize_tts_interactions(
+            provider=provider,
+            model=model,
+            turns=turns,
+            speakers=speakers,
+            api_key=auth["api_key"],
+            region=region,
+        )
+    api_key, _ = _resolve_tts_credentials(provider)
+    return vl.synthesize_tts(
+        provider=provider,
+        model=model,
+        text_parts=text_parts,
+        speech_config=speech_cfg,
+        api_key=api_key,
+        region=region,
+    )
 
 
 def _library_dir(override: str = "") -> Path:
@@ -173,6 +301,9 @@ def _card_summary(card: dict, lib_dir: Path) -> dict:
         "project": card.get("project", "General"),
         "tags": card.get("tags", []),
         "voice": card.get("voice", ""),
+        "voice_id": vl.card_voice_id(card),
+        "voice_source": card.get("voice_source", "prebuilt"),
+        "voice_meta": card.get("voice_meta") if isinstance(card.get("voice_meta"), dict) else {},
         "model": card.get("model", ""),
         "provider": card.get("provider", ""),
         "character_direction": card.get("character_direction", ""),
@@ -182,6 +313,25 @@ def _card_summary(card: dict, lib_dir: Path) -> dict:
         "full_s": full_info.get("duration_s"),
         "trim_5s_s": short_info.get("duration_s"),
     }
+
+
+def _lookup_cached_voice_meta(lib_dir: Path, provider: str, voice_id: str) -> dict | None:
+    """Look up voice metadata from local cache (zero network calls) when casting an extended voice."""
+    vid = str(voice_id or "").strip()
+    if not vid:
+        return None
+    for prov in (provider, "Gemini (Vertex)", "Gemini"):
+        try:
+            cache_path = vl._catalog_cache_path(lib_dir, prov)
+            if not cache_path.is_file():
+                continue
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            for item in cached.get("voices") or []:
+                if str(item.get("id") or "").lower() == vid.lower():
+                    return item
+        except Exception:
+            continue
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -198,14 +348,17 @@ class LunaVoiceLibrary(io.ComfyNode):
             display_name="Luna-VoiceLibrary",
             category="Luna-LLM-Tools",
             description=(
-                "Manage, audition, create, and lock reusable character voices in a shared on-disk Voice Library "
+                "Manage, cast, design, audition, and lock reusable character voices in a shared on-disk Voice Library "
                 "(luna.voice-card/v1).\n\n"
                 "- **Use Saved Voice ($0 offline):** Pick 1 or 2 saved characters and output their locked "
                 "`LUNA_VOICE_CARD` bundles (for `Luna-VoiceDialogue`) plus clean WAV `AUDIO` references "
                 "(for `MiniMaxH3ReferenceToVideo.ref_audio_0..1`) and a copy-ready `<Audio N>` Ref2VA prompt hint.\n"
-                "- **Create & Save Voice (Vertex / Gemini TTS):** Audition any of the 30 prebuilt Gemini 3.8 studio "
-                "voices with your vocal direction and neutral sample text. Automatically detects natural phrase "
-                "boundaries for the ~5s multi-speaker trim. Saves to the library only when `save_to_library` is on."
+                "- **Create & Save Voice (Cast from 2,150+ voices):** Browse & filter all 2,150+ Vertex/Gemini studio "
+                "voices (or the 30 classic prebuilt voices) by language, gender, pitch, and description, audition with "
+                "your direction & sample text, and save to the library when `save_to_library` is on.\n"
+                "- **Design & Save Voice (Custom persona):** Describe permanent vocal traits (age, texture, accent, "
+                "warmth) to create a persistent custom `voice_...` ID on Vertex AI or Gemini API, audition immediately, "
+                "and lock into your local Voice Library."
             ),
             inputs=[
                 io.Combo.Input(
@@ -280,6 +433,23 @@ class LunaVoiceLibrary(io.ComfyNode):
                     tooltip="Optional local folder path for the Voice Library. Blank uses LUNA_VOICE_LIBRARY from "
                             "ComfyUI .env, or <ComfyUI>/user/default/luna_voice_library.",
                 ),
+                # Appended optional inputs for Extended 2,150+ Voice Browser & Voice Design (keeps existing widget order stable).
+                io.String.Input(
+                    "extended_voice_id", default="", optional=True,
+                    tooltip="Selected voice ID from the in-node 2,150-voice catalog browser (overrides create_voice when set).",
+                ),
+                io.Combo.Input(
+                    "design_language", options=vl.DESIGN_LANGUAGES, default="en-US", optional=True,
+                    tooltip="Language & regional accent code for Design & Save Voice (e.g. en-US, en-GB, ro-RO).",
+                ),
+                io.Combo.Input(
+                    "design_gender", options=vl.DESIGN_GENDERS, default="female", optional=True,
+                    tooltip="Gender trait for Design & Save Voice.",
+                ),
+                io.String.Input(
+                    "design_prompt", multiline=True, default="", optional=True,
+                    tooltip="Permanent vocal traits for Design & Save Voice (age, timbre, pitch, warmth, cadence, accent).",
+                ),
             ],
             outputs=[
                 io.Custom("LUNA_VOICE_CARD").Output(
@@ -317,9 +487,9 @@ class LunaVoiceLibrary(io.ComfyNode):
     def fingerprint_inputs(cls, mode="Use Saved Voice", voice_1="(none)", voice_2="(none)",
                            ref_length="auto (full solo / 5s duo)", library_folder="", save_to_library=False,
                            create_character="", create_voice="Gacrux", create_direction="",
-                           create_sample_text="", **kwargs):
-        if mode == "Create & Save Voice":
-            return f"create|{time.time_ns()}"
+                           create_sample_text="", extended_voice_id="", design_prompt="", **kwargs):
+        if mode in ("Create & Save Voice", "Design & Save Voice"):
+            return f"gen|{mode}|{time.time_ns()}"
         lib = _library_dir(library_folder)
         mtimes = []
         for sel in (voice_1, voice_2):
@@ -351,8 +521,161 @@ class LunaVoiceLibrary(io.ComfyNode):
         provider: str = "Gemini (Vertex)",
         model: str = "gemini-3.8-flash-tts",
         library_folder: str = "",
+        extended_voice_id: str = "",
+        design_language: str = "en-US",
+        design_gender: str = "female",
+        design_prompt: str = "",
     ) -> io.NodeOutput:
         lib = _library_dir(library_folder)
+
+        if mode == "Design & Save Voice":
+            char_name = str(create_character or "").strip()
+            d_prompt = str(design_prompt or "").strip() or str(create_direction or "").strip()
+            if not char_name:
+                raise ValueError("Enter create_character (character name) in Design & Save Voice mode.")
+            if not d_prompt:
+                raise ValueError("Enter design_prompt (permanent vocal traits) in Design & Save Voice mode.")
+
+            auth = _resolve_voices_auth(provider)
+            designed = vl.create_designed_voice(
+                provider=provider,
+                model=model,
+                display_name=char_name,
+                design_prompt=d_prompt,
+                language_code=str(design_language or "en-US").strip(),
+                gender=str(design_gender or "female").strip().lower(),
+                store=True,
+                api_key=auth["api_key"],
+                oauth_token=auth["oauth_token"],
+                project=auth["project"],
+                region="global",
+            )
+            voice_id = designed["id"]
+            sample_text = str(create_sample_text or "").strip()
+            style = " ".join(p for p in (str(create_direction or "").strip(), str(create_common_direction or "").strip()) if p)
+            raw_wav = designed["sample_wav"]
+            usage = designed["usage"]
+            endpoint = designed["endpoint"]
+
+            # When locking to library and a neutral sample script is given, synthesize that exact sample in the new voice.
+            if save_to_library and voice_id and sample_text:
+                synth_wav, _, synth_usage, synth_ep = _synthesize_single_or_multi(
+                    provider=provider,
+                    model=model,
+                    turns=[{"text": sample_text, **({"style": style} if style else {})}],
+                    speakers=[{"voice": voice_id}],
+                    region="global",
+                )
+                raw_wav = synth_wav
+                usage = {"design": usage, "sample": synth_usage}
+                endpoint = synth_ep
+
+            # Audition-only: immediately remove temporary stored voice from Google Cloud so project quota stays clean.
+            if not save_to_library and voice_id and designed.get("stored"):
+                try:
+                    vl.delete_designed_voice(
+                        provider=provider,
+                        voice_id=voice_id,
+                        api_key=auth["api_key"],
+                        oauth_token=auth["oauth_token"],
+                        project=auth["project"],
+                        region="global",
+                    )
+                except Exception:
+                    pass
+                voice_id = ""
+
+            if not raw_wav:
+                raise RuntimeError("Voice Design returned no preview audio.")
+
+            full_wav, full_meta, short_wav, short_meta = vl.auto_trim_voice_sample(raw_wav)
+            tags = [t.strip() for t in str(create_tags or "").split(",") if t.strip()]
+            v_label = f"Designed ({design_language})"
+            v_meta = {
+                "display_name": designed["display_name"],
+                "language_code": designed["language_code"],
+                "gender": designed["gender"],
+                "design_prompt": d_prompt,
+            }
+
+            if save_to_library:
+                card = vl.save_card(
+                    lib,
+                    character=char_name,
+                    voice=v_label,
+                    voice_source="designed",
+                    voice_id=voice_id or v_label,
+                    voice_meta=v_meta,
+                    project=create_project,
+                    tags=tags,
+                    character_direction=str(create_direction or "").strip() or d_prompt,
+                    common_direction=create_common_direction,
+                    sample_text=sample_text or "(Voice Design preview)",
+                    exact_style=style,
+                    request_body=designed["request_body"],
+                    usage=usage,
+                    raw_wav=raw_wav,
+                    provider=provider,
+                    model=model,
+                    overwrite=overwrite_existing,
+                    prebuilt_full_wav=full_wav,
+                    prebuilt_short_wav=short_wav,
+                    prebuilt_short_note=short_meta.get("phrase_boundary", ""),
+                )
+                status = f"Designed & saved voice card '{card['id']}' ({voice_id}) to {lib / card['id']}"
+            else:
+                card = {
+                    "schema": vl.CARD_SCHEMA,
+                    "id": vl.slugify(char_name, "Designed"),
+                    "character": char_name,
+                    "speaker_id": "S1",
+                    "project": str(create_project or "General").strip() or "General",
+                    "tags": tags,
+                    "provider": provider,
+                    "model": model,
+                    "region": "global",
+                    "remixed": False,
+                    "voice": v_label,
+                    "voice_source": "designed",
+                    "voice_id": voice_id or v_label,
+                    "voice_meta": v_meta,
+                    "character_direction": str(create_direction or "").strip() or d_prompt,
+                    "common_direction": str(create_common_direction or vl.DEFAULT_COMMON_DIRECTION).strip(),
+                    "sample_text": sample_text or "(Voice Design preview)",
+                    "exact_style": style,
+                    "samples": {"full": full_meta, "trim_5s": short_meta},
+                }
+                card["label"] = vl.card_label(card)
+                status = "Audition only (save_to_library is OFF — nothing written to Voice Library)"
+
+            preview_full = _write_temp_preview(card["id"] + "_full", full_wav)
+            preview_5s = _write_temp_preview(card["id"] + "_5s", short_wav)
+            pick_short = ref_length == "5s_trim"
+            chosen_wav = short_wav if pick_short else full_wav
+            chosen_dur = short_meta["duration_s"] if pick_short else full_meta["duration_s"]
+            hint, budget = vl.build_ref2va_prompt_hint(card, chosen_dur)
+            log = "\n".join([
+                status,
+                f"Character: {card['character']} | Voice ID: {voice_id or '(audition)'} | Model: {model} ({provider})",
+                f"Full: {full_meta['duration_s']:.2f}s | 5s trim: {short_meta['duration_s']:.2f}s ({short_meta.get('phrase_boundary', '')})",
+                f"Endpoint: {endpoint}",
+            ])
+            _emit_result({
+                "node": "Luna-VoiceLibrary",
+                "action": "saved" if save_to_library else "audition",
+                "card_id": card["id"],
+                "label": card["label"],
+                "voice_id": voice_id,
+                "preview_full": preview_full,
+                "preview_5s": preview_5s,
+                "full_s": full_meta["duration_s"],
+                "trim_5s_s": short_meta["duration_s"],
+                "budget": budget,
+                "refresh_library": bool(save_to_library),
+            })
+            return io.NodeOutput(
+                card, None, _wav_bytes_to_comfy_audio(chosen_wav), None, hint, log,
+            )
 
         if mode == "Create & Save Voice":
             char_name = str(create_character or "").strip()
@@ -362,21 +685,30 @@ class LunaVoiceLibrary(io.ComfyNode):
             if not sample_text:
                 raise ValueError("Enter create_sample_text (verbatim neutral sample) in Create & Save Voice mode.")
 
-            api_key, project = _resolve_tts_credentials(provider)
+            chosen_voice_id = str(extended_voice_id or "").strip() or str(create_voice or "Gacrux").strip()
+            catalog_meta = _lookup_cached_voice_meta(lib, provider, chosen_voice_id)
+            voice_display = (
+                str(catalog_meta.get("display_name") or "").strip()
+                if isinstance(catalog_meta, dict) and catalog_meta.get("display_name")
+                else chosen_voice_id
+            )
+            voice_source = (
+                "designed"
+                if (isinstance(catalog_meta, dict) and catalog_meta.get("type") == "prompted") or chosen_voice_id.startswith("voice_")
+                else ("prebuilt" if vl.is_classic_prebuilt_voice(chosen_voice_id) else "extended")
+            )
             style = " ".join(p for p in (str(create_direction or "").strip(), str(create_common_direction or "").strip()) if p)
-            text_part = {"text": sample_text, **({"speechMetadata": {"style": style}} if style else {})}
-            speech_cfg = {"voiceConfig": {"voice": create_voice}}
             req_body = {
-                "contents": [{"role": "user", "parts": [text_part]}],
-                "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": speech_cfg},
+                "voice": chosen_voice_id,
+                "model": model,
+                "text": sample_text,
+                **({"style": style} if style else {}),
             }
-            raw_wav, mime, usage, endpoint = vl.synthesize_tts(
+            raw_wav, mime, usage, endpoint = _synthesize_single_or_multi(
                 provider=provider,
                 model=model,
-                text_parts=[text_part],
-                speech_config=speech_cfg,
-                api_key=api_key,
-                project=project,
+                turns=[{"text": sample_text, **({"style": style} if style else {})}],
+                speakers=[{"voice": chosen_voice_id}],
                 region="global",
             )
             full_wav, full_meta, short_wav, short_meta = vl.auto_trim_voice_sample(raw_wav)
@@ -386,7 +718,10 @@ class LunaVoiceLibrary(io.ComfyNode):
                 card = vl.save_card(
                     lib,
                     character=char_name,
-                    voice=create_voice,
+                    voice=voice_display,
+                    voice_source=voice_source,
+                    voice_id=chosen_voice_id,
+                    voice_meta=catalog_meta if isinstance(catalog_meta, dict) else None,
                     project=create_project,
                     tags=tags,
                     character_direction=create_direction,
@@ -407,7 +742,7 @@ class LunaVoiceLibrary(io.ComfyNode):
             else:
                 card = {
                     "schema": vl.CARD_SCHEMA,
-                    "id": vl.slugify(char_name, create_voice),
+                    "id": vl.slugify(char_name, voice_display),
                     "character": char_name,
                     "speaker_id": "S1",
                     "project": str(create_project or "General").strip() or "General",
@@ -416,7 +751,10 @@ class LunaVoiceLibrary(io.ComfyNode):
                     "model": model,
                     "region": "global",
                     "remixed": False,
-                    "voice": create_voice,
+                    "voice": voice_display,
+                    "voice_source": voice_source,
+                    "voice_id": chosen_voice_id,
+                    **({"voice_meta": catalog_meta} if isinstance(catalog_meta, dict) else {}),
                     "character_direction": str(create_direction or "").strip(),
                     "common_direction": str(create_common_direction or vl.DEFAULT_COMMON_DIRECTION).strip(),
                     "sample_text": sample_text,
@@ -434,7 +772,7 @@ class LunaVoiceLibrary(io.ComfyNode):
             hint, budget = vl.build_ref2va_prompt_hint(card, chosen_dur)
             log = "\n".join([
                 status,
-                f"Character: {card['character']} ({card['voice']}) | Model: {model} ({provider})",
+                f"Character: {card['character']} ({voice_display} / {chosen_voice_id}) | Model: {model} ({provider})",
                 f"Full: {full_meta['duration_s']:.2f}s | 5s trim: {short_meta['duration_s']:.2f}s ({short_meta.get('phrase_boundary', '')})",
                 f"Endpoint: {endpoint} | Tokens: {usage}",
             ])
@@ -508,13 +846,15 @@ class LunaVoiceDialogue(io.ComfyNode):
             display_name="Luna-VoiceDialogue",
             category="Luna-LLM-Tools",
             description=(
-                "Generate clean studio dialogue WAVs for 1 character or 2 characters using locked voices from "
-                "`Luna-VoiceLibrary` (wired `voice_1`/`voice_2` cards) or standalone library dropdowns.\n\n"
-                "- **1 Character:** Speaks `script` verbatim in `voice_1`'s locked Gemini voice + baseline direction + `scene_direction`.\n"
+                "Generate clean studio dialogue WAVs for 1 to 4 characters using locked voices from "
+                "`Luna-VoiceLibrary` (wired `voice_1..voice_4` cards) or standalone library dropdowns.\n\n"
+                "- **1 Character:** Speaks `script` verbatim in `voice_1`'s locked voice + baseline direction + `scene_direction`.\n"
                 "- **2 Characters (Per-Line Stitch):** Write turns as `S1: [acting note] Line` / `S2: Line` (or character names). "
                 "Renders each turn in its locked voice, merges into one clean timeline WAV with `pause_ms` and per-speaker `gain_db`, "
                 "and outputs isolated speaker stems + exact `timing_json`.\n"
-                "- **2 Characters (Native Multi-Speaker):** Sends both locked speakers in a single Gemini multi-speaker call."
+                "- **2 Characters (Native Multi-Speaker):** Sends both locked speakers in a single Gemini multi-speaker call.\n"
+                "- **3-4 Characters (Per-Line Stitch):** Ensemble scenes using `S1:`..`S4:` (or character names) with per-speaker gains "
+                "and 4 timeline-aligned audio stems (`speaker_1_audio`..`speaker_4_audio`)."
             ),
             inputs=[
                 io.Combo.Input(
@@ -581,6 +921,31 @@ class LunaVoiceDialogue(io.ComfyNode):
                     "voice_2", optional=True,
                     tooltip="Optional second locked voice card from Luna-VoiceLibrary.voice_2 (overrides voice_2_select).",
                 ),
+                # Appended optional inputs for 3-4 Character Stitch mode (preserves all existing widget positions).
+                io.Combo.Input(
+                    "voice_3_select", options=options, default=vl.NONE_OPTION, optional=True,
+                    tooltip="Third locked voice from Voice Library for 3-4 Character Stitch mode (ignored when voice_3 socket is wired).",
+                ),
+                io.Combo.Input(
+                    "voice_4_select", options=options, default=vl.NONE_OPTION, optional=True,
+                    tooltip="Optional fourth locked voice from Voice Library for 3-4 Character Stitch mode (ignored when voice_4 socket is wired).",
+                ),
+                io.Float.Input(
+                    "voice_3_gain_db", default=0.0, min=-18.0, max=12.0, step=0.5, optional=True,
+                    tooltip="Speaker 3 level adjustment in dB for 3-4 Character Stitch mode.",
+                ),
+                io.Float.Input(
+                    "voice_4_gain_db", default=0.0, min=-18.0, max=12.0, step=0.5, optional=True,
+                    tooltip="Speaker 4 level adjustment in dB for 3-4 Character Stitch mode.",
+                ),
+                io.Custom("LUNA_VOICE_CARD").Input(
+                    "voice_3", optional=True,
+                    tooltip="Optional third locked voice card from a second Luna-VoiceLibrary node (overrides voice_3_select).",
+                ),
+                io.Custom("LUNA_VOICE_CARD").Input(
+                    "voice_4", optional=True,
+                    tooltip="Optional fourth locked voice card from a second Luna-VoiceLibrary node (overrides voice_4_select).",
+                ),
             ],
             outputs=[
                 io.Audio.Output(
@@ -589,11 +954,11 @@ class LunaVoiceDialogue(io.ComfyNode):
                 ),
                 io.Audio.Output(
                     "speaker_1_audio",
-                    tooltip="Isolated Speaker 1 track (timeline-aligned in Per-Line Stitch; same as audio in 1 Character; None in Native Multi-Speaker).",
+                    tooltip="Isolated Speaker 1 track (timeline-aligned in Stitch modes; same as audio in 1 Character; None in Native Multi-Speaker).",
                 ),
                 io.Audio.Output(
                     "speaker_2_audio",
-                    tooltip="Isolated Speaker 2 track (timeline-aligned in Per-Line Stitch; None in 1 Character or Native Multi-Speaker).",
+                    tooltip="Isolated Speaker 2 track (timeline-aligned in Stitch modes; None in 1 Character or Native Multi-Speaker).",
                 ),
                 io.Float.Output(
                     "seconds",
@@ -606,6 +971,14 @@ class LunaVoiceDialogue(io.ComfyNode):
                 io.String.Output(
                     "log",
                     tooltip="Locked voice summary, turn count, exact duration, token usage, and saved path.",
+                ),
+                io.Audio.Output(
+                    "speaker_3_audio",
+                    tooltip="Isolated Speaker 3 track (timeline-aligned in 3-4 Character Stitch; None in 1-2 Character modes).",
+                ),
+                io.Audio.Output(
+                    "speaker_4_audio",
+                    tooltip="Isolated Speaker 4 track (timeline-aligned in 3-4 Character Stitch when S4 is active; otherwise None).",
                 ),
             ],
         )
@@ -632,25 +1005,45 @@ class LunaVoiceDialogue(io.ComfyNode):
         library_folder: str = "",
         voice_1: dict | None = None,
         voice_2: dict | None = None,
+        voice_3_select: str = vl.NONE_OPTION,
+        voice_4_select: str = vl.NONE_OPTION,
+        voice_3_gain_db: float = 0.0,
+        voice_4_gain_db: float = 0.0,
+        voice_3: dict | None = None,
+        voice_4: dict | None = None,
     ) -> io.NodeOutput:
         lib = _library_dir(library_folder)
-        card_1 = voice_1 if isinstance(voice_1, dict) and voice_1.get("voice") else vl.load_card(lib, voice_1_select)
+        card_1 = voice_1 if isinstance(voice_1, dict) and vl.card_voice_id(voice_1) else vl.load_card(lib, voice_1_select)
         need_v2 = mode != "1 Character"
         if need_v2:
-            card_2 = voice_2 if isinstance(voice_2, dict) and voice_2.get("voice") else vl.load_card(lib, voice_2_select)
+            card_2 = voice_2 if isinstance(voice_2, dict) and vl.card_voice_id(voice_2) else vl.load_card(lib, voice_2_select)
         else:
             card_2 = None
 
-        api_key, project = _resolve_tts_credentials(provider)
+        is_ensemble = mode == "3-4 Characters (Per-Line Stitch)"
+        card_3 = None
+        card_4 = None
+        if is_ensemble:
+            if isinstance(voice_3, dict) and vl.card_voice_id(voice_3):
+                card_3 = voice_3
+            elif voice_3_select and str(voice_3_select).strip() != vl.NONE_OPTION:
+                card_3 = vl.load_card(lib, voice_3_select)
+            if isinstance(voice_4, dict) and vl.card_voice_id(voice_4):
+                card_4 = voice_4
+            elif voice_4_select and str(voice_4_select).strip() != vl.NONE_OPTION:
+                card_4 = vl.load_card(lib, voice_4_select)
+
         total_usage: list[dict] = []
         endpoint = ""
+        s3_out = None
+        s4_out = None
 
         if mode == "1 Character":
             line = str(script or "").strip()
             if not line:
                 raise ValueError("Enter spoken text in script.")
             note = ""
-            # Strip optional leading S1:/Name: or [acting note] if pasted from a 2-char script
+            # Strip optional leading S1:/Name: or [acting note] if pasted from a multi-char script
             sm = re.match(r"^(?:S1|Speaker\s*1|" + re.escape(str(card_1.get("character", ""))) + r")\s*:\s*(.+)$", line, re.I | re.S)
             if sm and str(card_1.get("character", "")):
                 line = sm.group(1).strip()
@@ -658,14 +1051,11 @@ class LunaVoiceDialogue(io.ComfyNode):
             if nm:
                 note, line = nm.group(1).strip(), nm.group(2).strip()
             style = vl.compose_style(card_1, scene_direction, note)
-            text_part = {"text": line, **({"speechMetadata": {"style": style}} if style else {})}
-            raw_wav, _, usage, endpoint = vl.synthesize_tts(
+            raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
                 provider=provider,
                 model=model,
-                text_parts=[text_part],
-                speech_config={"voiceConfig": {"voice": card_1["voice"]}},
-                api_key=api_key,
-                project=project,
+                turns=[{"text": line, **({"style": style} if style else {})}],
+                speakers=[{"voice": vl.card_voice_id(card_1)}],
                 region="global",
             )
             total_usage.append(usage)
@@ -675,62 +1065,68 @@ class LunaVoiceDialogue(io.ComfyNode):
             s1_out, s2_out = audio_out, None
             timings = [{
                 "turn": 1, "speaker": "S1", "character": card_1.get("character", "Speaker 1"),
-                "voice": card_1["voice"], "start_s": 0.0, "end_s": dur, "duration_s": dur,
+                "voice": card_1.get("voice", vl.card_voice_id(card_1)),
+                "start_s": 0.0, "end_s": dur, "duration_s": dur,
                 "text": line, "style": style,
             }]
 
-        elif mode == "2 Characters (Per-Line Stitch)":
-            turns = vl.parse_dialogue_script(script, card_1, card_2)
+        elif mode in ("2 Characters (Per-Line Stitch)", "3-4 Characters (Per-Line Stitch)"):
+            turns = vl.parse_dialogue_script(script, card_1, card_2, card_3, card_4)
+            cards_by_slot = {1: card_1, 2: card_2, 3: card_3, 4: card_4}
             rendered: list[tuple[int, bytes, str, str, str, str]] = []
             for turn in turns:
-                card = card_1 if turn["slot"] == 1 else card_2
+                card = cards_by_slot[turn["slot"]]
                 style = vl.compose_style(card, scene_direction, turn["note"])
-                text_part = {"text": turn["text"], **({"speechMetadata": {"style": style}} if style else {})}
-                raw_wav, _, usage, endpoint = vl.synthesize_tts(
+                raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
                     provider=provider,
                     model=model,
-                    text_parts=[text_part],
-                    speech_config={"voiceConfig": {"voice": card["voice"]}},
-                    api_key=api_key,
-                    project=project,
+                    turns=[{"text": turn["text"], **({"style": style} if style else {})}],
+                    speakers=[{"voice": vl.card_voice_id(card)}],
                     region="global",
                 )
                 total_usage.append(usage)
                 clean_wav, _, _, _ = vl.auto_trim_voice_sample(raw_wav)
-                rendered.append((turn["slot"], clean_wav, turn["text"], card.get("character", turn["character"]), card["voice"], style))
-            final_wav, stem1_wav, stem2_wav, timings = vl.stitch_turns(
-                rendered, pause_ms=int(pause_ms), gain_1_db=float(voice_1_gain_db), gain_2_db=float(voice_2_gain_db),
+                rendered.append((
+                    turn["slot"], clean_wav, turn["text"],
+                    card.get("character", turn["character"]),
+                    card.get("voice", vl.card_voice_id(card)),
+                    style,
+                ))
+            final_wav, stems, timings = vl.stitch_turns(
+                rendered,
+                pause_ms=int(pause_ms),
+                gain_1_db=float(voice_1_gain_db),
+                gain_2_db=float(voice_2_gain_db),
+                gain_3_db=float(voice_3_gain_db),
+                gain_4_db=float(voice_4_gain_db),
+                return_four_stems=True,
             )
             dur = vl.wav_stats(final_wav)["duration_s"]
             audio_out = _wav_bytes_to_comfy_audio(final_wav)
-            s1_out = _wav_bytes_to_comfy_audio(stem1_wav)
-            s2_out = _wav_bytes_to_comfy_audio(stem2_wav)
+            s1_out = _wav_bytes_to_comfy_audio(stems[0])
+            s2_out = _wav_bytes_to_comfy_audio(stems[1])
+            s3_out = _wav_bytes_to_comfy_audio(stems[2]) if card_3 is not None else None
+            s4_out = _wav_bytes_to_comfy_audio(stems[3]) if card_4 is not None else None
 
         else:  # 2 Characters (Native Multi-Speaker)
             turns = vl.parse_dialogue_script(script, card_1, card_2)
-            text_parts = []
+            req_turns = []
             for turn in turns:
                 card = card_1 if turn["slot"] == 1 else card_2
                 style = vl.compose_style(card, scene_direction, turn["note"])
-                text_parts.append({
+                req_turns.append({
                     "text": turn["text"],
-                    "speechMetadata": {"speaker": turn["speaker_id"], **({"style": style} if style else {})},
+                    "speaker": turn["speaker_id"],
+                    **({"style": style} if style else {}),
                 })
-            speech_cfg = {
-                "multiSpeakerVoiceConfig": {
-                    "speakerVoiceConfigs": [
-                        {"speaker": "S1", "voiceConfig": {"voice": card_1["voice"]}},
-                        {"speaker": "S2", "voiceConfig": {"voice": card_2["voice"]}},
-                    ]
-                }
-            }
-            raw_wav, _, usage, endpoint = vl.synthesize_tts(
+            raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
                 provider=provider,
                 model=model,
-                text_parts=text_parts,
-                speech_config=speech_cfg,
-                api_key=api_key,
-                project=project,
+                turns=req_turns,
+                speakers=[
+                    {"speaker": "S1", "voice": vl.card_voice_id(card_1)},
+                    {"speaker": "S2", "voice": vl.card_voice_id(card_2)},
+                ],
                 region="global",
             )
             total_usage.append(usage)
@@ -741,7 +1137,7 @@ class LunaVoiceDialogue(io.ComfyNode):
             timings = [
                 {
                     "turn": i + 1, "speaker": t["speaker_id"], "character": t["character"],
-                    "voice": (card_1 if t["slot"] == 1 else card_2)["voice"],
+                    "voice": (card_1 if t["slot"] == 1 else card_2).get("voice", ""),
                     "start_s": None, "end_s": None, "duration_s": None,
                     "text": t["text"], "note": t["note"],
                 }
@@ -752,6 +1148,8 @@ class LunaVoiceDialogue(io.ComfyNode):
         preview_name = _write_temp_preview(take_name or "dialogue", final_wav)
         saved_path = ""
         if save_take:
+            def _card_ref(c: dict) -> dict:
+                return {"id": c.get("id", ""), "character": c.get("character", ""), "voice": c.get("voice", ""), "voice_id": vl.card_voice_id(c)}
             receipt = {
                 "schema": "luna.voice-dialogue/v1",
                 "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -760,22 +1158,29 @@ class LunaVoiceDialogue(io.ComfyNode):
                 "model": model,
                 "region": "global",
                 "endpoint": endpoint,
-                "voice_1": {"id": card_1.get("id", ""), "character": card_1.get("character", ""), "voice": card_1["voice"]},
-                **({"voice_2": {"id": card_2.get("id", ""), "character": card_2.get("character", ""), "voice": card_2["voice"]}} if card_2 else {}),
+                "voice_1": _card_ref(card_1),
+                **({"voice_2": _card_ref(card_2)} if card_2 else {}),
+                **({"voice_3": _card_ref(card_3)} if card_3 else {}),
+                **({"voice_4": _card_ref(card_4)} if card_4 else {}),
                 "scene_direction": str(scene_direction or "").strip(),
                 "pause_ms": int(pause_ms),
                 "voice_1_gain_db": float(voice_1_gain_db),
                 "voice_2_gain_db": float(voice_2_gain_db),
+                **({"voice_3_gain_db": float(voice_3_gain_db)} if card_3 else {}),
+                **({"voice_4_gain_db": float(voice_4_gain_db)} if card_4 else {}),
                 "duration_s": dur,
                 "turns": timings,
                 "usage": total_usage,
             }
             saved_path = str(_save_dialogue_take(take_name, final_wav, receipt))
 
+        cast_parts = [f"S1: {card_1.get('character', 'S1')} ({card_1.get('voice', '')})"]
+        for slot_i, c in ((2, card_2), (3, card_3), (4, card_4)):
+            if c is not None:
+                cast_parts.append(f"S{slot_i}: {c.get('character', f'S{slot_i}')} ({c.get('voice', '')})")
         log_lines = [
             f"Mode: {mode} | Model: {model} ({provider}) | Duration: {dur:.2f}s",
-            f"S1: {card_1.get('character', 'S1')} ({card_1['voice']})"
-            + (f" | S2: {card_2.get('character', 'S2')} ({card_2['voice']})" if card_2 else ""),
+            " | ".join(cast_parts),
             f"Turns: {len(timings)} | Endpoint: {endpoint}",
         ]
         if saved_path:
@@ -788,12 +1193,31 @@ class LunaVoiceDialogue(io.ComfyNode):
             "turns": len(timings),
             "saved_path": saved_path,
         })
-        return io.NodeOutput(audio_out, s1_out, s2_out, float(dur), timing_json, "\n".join(log_lines))
+        return io.NodeOutput(audio_out, s1_out, s2_out, float(dur), timing_json, "\n".join(log_lines), s3_out, s4_out)
 
 
 # ---------------------------------------------------------------------------
-# Guarded ComfyUI HTTP routes for inline audio audition & library refresh
+# Guarded ComfyUI HTTP routes for inline audio audition, catalog & refresh
 # ---------------------------------------------------------------------------
+
+def _classic_catalog_fallback() -> list[dict]:
+    return [
+        {
+            "id": name,
+            "display_name": name,
+            "type": "prebuilt",
+            "language_code": "en-US",
+            "region_code": "US",
+            "accent": "Classic Studio",
+            "persona": "Prebuilt Studio",
+            "context": "",
+            "gender": "",
+            "pitch": "",
+            "description": "Classic 30 Gemini 3.8 studio voice (works with VERTEX_API_KEY, Service Account, or GEMINI_API_KEY).",
+        }
+        for name in vl.PREBUILT_VOICES
+    ]
+
 
 async def _route_library(request):
     try:
@@ -805,9 +1229,83 @@ async def _route_library(request):
             "voices": [_card_summary(c, lib) for c in cards],
             "prebuilt_voices": vl.PREBUILT_VOICES,
             "default_common_direction": vl.DEFAULT_COMMON_DIRECTION,
+            "auth": _auth_capabilities(),
         })
     except Exception as exc:
-        return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response({"error": vl.scrub_secrets(str(exc))}, status=400)
+
+
+async def _route_catalog(request):
+    """Return filtered 2,150+ Google Voices catalog (cached locally, zero secrets exposed)."""
+    try:
+        q = request.rel_url.query
+        folder = str(q.get("folder", "") or "").strip()
+        provider = str(q.get("provider", "Gemini (Vertex)") or "Gemini (Vertex)").strip()
+        if provider not in vl.TTS_PROVIDERS:
+            provider = "Gemini (Vertex)"
+        refresh = str(q.get("refresh", "0") or "0").strip().lower() in ("1", "true", "yes")
+        lang = str(q.get("lang", "") or "").strip()
+        gender = str(q.get("gender", "") or "").strip()
+        pitch = str(q.get("pitch", "") or "").strip()
+        vtype = str(q.get("type", "") or "").strip()
+        search = str(q.get("q", "") or "").strip()
+        limit = int(q.get("limit", "80") or "80")
+
+        lib = _library_dir(folder)
+        caps = _auth_capabilities()
+        can_extended = (
+            (provider == "Gemini (Vertex)" and caps["has_vertex_oauth"])
+            or (provider == "Gemini" and caps["has_gemini_key"])
+        )
+
+        notice = ""
+        from_cache = True
+        catalog_mode = "extended"
+
+        if can_extended:
+            # Prefer cache without acquiring a token when valid cache exists and refresh is not requested.
+            cache_path = vl._catalog_cache_path(lib, provider)
+            cached_voices = None
+            if not refresh and cache_path.is_file():
+                try:
+                    raw_c = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if isinstance(raw_c.get("voices"), list) and raw_c["voices"] and (time.time() - float(raw_c.get("fetched_at") or 0)) < vl.CATALOG_CACHE_TTL_S:
+                        cached_voices = raw_c["voices"]
+                except Exception:
+                    cached_voices = None
+
+            if cached_voices is not None:
+                all_voices = cached_voices
+                from_cache = True
+            else:
+                auth = _resolve_voices_auth(provider)
+                all_voices, from_cache = vl.load_cached_catalog(
+                    lib,
+                    provider=provider,
+                    api_key=auth["api_key"],
+                    oauth_token=auth["oauth_token"],
+                    project=auth["project"],
+                    force_refresh=refresh,
+                )
+        else:
+            all_voices = _classic_catalog_fallback()
+            catalog_mode = "classic_30"
+            if provider == "Gemini (Vertex)":
+                notice = "Showing 30 classic voices. Add GOOGLE_APPLICATION_CREDENTIALS (Service Account JSON) in ComfyUI .env to unlock all 2,150+ Vertex voices & Voice Design."
+            else:
+                notice = "Showing 30 classic voices. Add GEMINI_API_KEY in ComfyUI .env to unlock all 2,150+ Gemini voices & Voice Design."
+
+        result = vl.filter_catalog(all_voices, lang=lang, gender=gender, pitch=pitch, voice_type=vtype, q=search, limit=limit)
+        return web.json_response({
+            **result,
+            "provider": provider,
+            "catalog_mode": catalog_mode,
+            "from_cache": from_cache,
+            "notice": notice,
+            "auth": caps,
+        })
+    except Exception as exc:
+        return web.json_response({"error": vl.scrub_secrets(str(exc))}, status=400)
 
 
 async def _route_audio(request):
@@ -850,6 +1348,8 @@ def _register_routes() -> None:
     existing = {getattr(r, "path", None) for r in inst.routes}
     if "/luna_voice/library" not in existing:
         inst.routes.get("/luna_voice/library")(_route_library)
+    if "/luna_voice/catalog" not in existing:
+        inst.routes.get("/luna_voice/catalog")(_route_catalog)
     if "/luna_voice/audio" not in existing:
         inst.routes.get("/luna_voice/audio")(_route_audio)
     if "/luna_voice/preview" not in existing:
