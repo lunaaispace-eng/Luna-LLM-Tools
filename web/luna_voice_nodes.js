@@ -540,7 +540,7 @@ async function renderLibraryFace(node, { forceFetch = false, refreshCatalog = fa
         const dGen = String(widgetOf(node, "design_gender")?.value || "female");
         const sampleTxt = String(widgetOf(node, "create_sample_text")?.value || "");
         const est = saving && sampleTxt ? estimateCostLabel(sampleTxt, mdl) : "Design ~0.3¢";
-        bodyHTML += `<div class="lvc-hint"><b>Voice Design:</b> Describe permanent traits (age, texture, warmth, accent). Saves a persistent <b>voice_...</b> ID in your project (up to 200 voices) + clean WAV refs on disk.</div>`;
+        bodyHTML += `<div class="lvc-hint"><b>Voice Design:</b> Describe permanent traits (age, texture, warmth, accent). Run to listen, then turn on <b>save_to_library</b> and run again: it keeps the voice you heard, as a persistent <b>voice_...</b> ID in your project (up to 200) + clean WAV refs on disk.</div>`;
         bodyHTML += `<div class="lvc-budget ${saving ? "ok" : ""}">` +
             `<span><b>${esc(dLang)} · ${esc(dGen)}</b> · ${esc(est)} · ${esc(prov)}</span><span class="sp"></span>` +
             `<span>${saving ? "Will save" : "Audition only"}</span></div>`;
@@ -762,7 +762,7 @@ async function renderDialogueFace(node, { forceFetch = false, shrink = false } =
     if (run?.preview_take) {
         const dur = run.duration_s != null ? `${Number(run.duration_s).toFixed(2)}s` : "";
         bodyHTML += `<div class="lvc-budget ok">` +
-            `<span>Last take · ${esc(dur)} (${run.turns || 1} turn${run.turns === 1 ? "" : "s"}) · ${esc(est)}</span>` +
+            `<span>Last take · ${esc(dur)} (${run.turns || 1} turn${run.turns === 1 ? "" : "s"}) · ${run.recorded === 0 ? "same recordings, $0" : esc(est)}</span>` +
             `<span class="sp"></span>` +
             `<button class="lvc-play" data-url="${esc(previewUrl(run.preview_take))}" data-lbl="▶ Play Take">▶ Play Take</button>` +
             `</div>`;

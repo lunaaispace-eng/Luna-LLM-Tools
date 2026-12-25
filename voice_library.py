@@ -9,6 +9,8 @@ On-disk library layout (`luna.voice-card/v1`):
         card.json      # character, voice, directions, sample metadata, SHA-256 (never API keys)
         full.wav       # clean full reference WAV (24 kHz mono 16-bit PCM)
         trim_5s.wav    # clean phrase-boundary ~5s trim for 2-3 speaker MiniMax H3 scenes
+      .takes/          # every line recorded so far, so a new pause or volume never records it again
+      .audition/       # the designed voice listened to last, until it is saved or replaced
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ H3_COMBINED_AUDIO_LIMIT_S = 15.0
 TTS_PROVIDERS = ["Gemini (Vertex)", "Gemini"]
 TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
 CATALOG_CACHE_TTL_S = 86400  # 24 hours
+RECORDINGS_KEPT = 400        # in <library>/.takes, the least recently used go first
 
 DESIGN_LANGUAGES = [
     "en-US", "en-GB", "en-AU", "en-IN", "de-DE", "fr-FR", "es-ES", "es-419",
@@ -435,6 +438,77 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             os.unlink(tmp)
 
 
+def recording_key(**what) -> str:
+    """The file name of one recording: the same words, voice, style, model and take give the same key."""
+    return hashlib.sha256(json.dumps(what, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def read_recording(library_dir: Path, key: str) -> bytes | None:
+    """The WAV recorded before under `key`, or None."""
+    path = library_dir / ".takes" / f"{key}.wav"
+    try:
+        raw = path.read_bytes()
+        os.utime(path)
+    except OSError:
+        return None
+    return raw if raw[:4] == b"RIFF" else None
+
+
+def write_recording(library_dir: Path, key: str, raw_wav: bytes) -> None:
+    """Keep a recording, and drop the least recently used past RECORDINGS_KEPT. A disk error only costs the keeping."""
+    folder = library_dir / ".takes"
+    path = folder / f"{key}.wav"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(raw_wav)
+        os.replace(tmp, path)
+        kept = sorted((p for p in folder.glob("*.wav") if p != path), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        for old in kept[max(0, RECORDINGS_KEPT - 1):]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"[Luna-Voice] This recording could not be kept on disk: {type(exc).__name__}")
+
+
+def keep_audition(library_dir: Path, key: str, provider: str, designed: dict) -> None:
+    """Remember the designed voice that was listened to, so saving keeps that voice. No credentials are in it."""
+    folder = library_dir / ".audition"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "voice.wav").write_bytes(designed.get("sample_wav") or b"")
+    _atomic_write_json(folder / "voice.json", {
+        **{k: v for k, v in designed.items() if k != "sample_wav"}, "key": key, "provider": provider})
+
+
+def kept_audition(library_dir: Path) -> dict | None:
+    """The designed voice listened to last and not saved yet, as create_designed_voice returned it, or None."""
+    folder = library_dir / ".audition"
+    try:
+        kept = json.loads((folder / "voice.json").read_text(encoding="utf-8"))
+        kept["sample_wav"] = (folder / "voice.wav").read_bytes()
+    except (OSError, ValueError, TypeError):
+        return None
+    return kept if kept.get("key") else None
+
+
+def forget_audition(library_dir: Path) -> None:
+    folder = library_dir / ".audition"
+    try:
+        for name in ("voice.json", "voice.wav"):
+            (folder / name).unlink(missing_ok=True)
+        folder.rmdir()
+    except OSError:
+        pass
+
+
+def refuse_existing_card(library_dir: Path, character: str, voice: str, overwrite: bool) -> None:
+    """Raise when this character and voice have a card already. The nodes ask before a paid call."""
+    slug = slugify(str(character or "").strip(), str(voice or "").strip())
+    if (library_dir / slug / "card.json").exists() and not overwrite:
+        raise RuntimeError(
+            f"Voice card '{slug}' already exists in {library_dir}. Enable overwrite_existing to replace it."
+        )
+
+
 def save_card(
     library_dir: Path,
     *,
@@ -475,10 +549,7 @@ def save_card(
     folder = library_dir / slug
     if not luna_safe_io.is_inside(folder, library_dir):
         raise RuntimeError(f"Refused folder outside voice library: {slug}")
-    if (folder / "card.json").exists() and not overwrite:
-        raise RuntimeError(
-            f"Voice card '{slug}' already exists in {library_dir}. Enable overwrite_existing to replace it."
-        )
+    refuse_existing_card(library_dir, char_clean, voice_clean, overwrite)
 
     if prebuilt_full_wav is not None and prebuilt_short_wav is not None:
         full_wav, full_meta = prebuilt_full_wav, wav_stats(prebuilt_full_wav)

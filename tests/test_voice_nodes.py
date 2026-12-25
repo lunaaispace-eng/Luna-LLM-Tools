@@ -23,6 +23,19 @@ class VoiceNodesTests(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = _comfy.load("voice_library_nodes")
 
+    def setUp(self):
+        # Never the real Google login of this PC: with neither, a test that forgets to fake a call fails offline.
+        for target, name, value in (
+            (self.mod, "_auth_capabilities", {"has_vertex_oauth": False, "has_vertex_key": True, "has_gemini_key": False}),
+        ):
+            p = patch.object(target, name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name in ("get_vertex_oauth_token",):
+            p = patch.object(self.mod.vl, name, side_effect=AssertionError("a test asked for the real Google login"))
+            p.start()
+            self.addCleanup(p.stop)
+
     def _seed_library(self, root: Path):
         raw1 = make_wav([(0.2, 0.0), (4.6, 0.55), (0.35, 0.0), (2.7, 0.55), (0.2, 0.0)], sr=24000, freq=220.0)
         raw2 = make_wav([(0.2, 0.0), (4.5, 0.55), (0.35, 0.0), (2.4, 0.55), (0.2, 0.0)], sr=24000, freq=160.0)
@@ -278,7 +291,7 @@ class VoiceNodesTests(unittest.TestCase):
             self.assertNotIn("secret-tok-xyz", d_res[5])
             self.assertNotIn("secret-proj-999", d_res[5])
 
-            # 1b. Design audition-only must delete temporary voice from project so quota stays clean
+            # 1b. A design audition keeps its voice, so saving keeps the voice that was heard
             deleted_ids = []
             with patch.object(self.mod, "_resolve_voices_auth", return_value={"provider": "Gemini (Vertex)", "oauth_token": "secret-tok-xyz", "project": "secret-proj-999", "api_key": ""}), \
                  patch.object(self.mod.vl, "create_designed_voice", return_value=fake_design), \
@@ -290,7 +303,8 @@ class VoiceNodesTests(unittest.TestCase):
                     save_to_library=False,
                     library_folder=str(lib),
                 ).result
-            self.assertEqual(deleted_ids, ["voice_designed_99"])
+            self.assertEqual(deleted_ids, [])
+            self.assertEqual(aud_d[0]["voice_id"], "voice_designed_99")
             self.assertIn("Audition only", aud_d[5])
 
             # 2. Cast extended voice via prepaid Gemini API key
@@ -353,6 +367,210 @@ class VoiceNodesTests(unittest.TestCase):
             self.assertEqual(set(data["auth"].keys()), {"has_vertex_oauth", "has_vertex_key", "has_gemini_key"})
             for v in data["auth"].values():
                 self.assertIsInstance(v, bool)
+
+
+class KeptRecordingsTests(unittest.TestCase):
+    """What was heard is what is kept: no second recording, no second voice, nothing paid for twice (2026-12-25).
+
+    Every Google call is faked and counted; each fake recording has its own length, so two are never mistaken."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _comfy.load("voice_library_nodes")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.lib = Path(self.tmp.name) / "voices"
+        self.recorded, self.designed, self.deleted = [], [], []
+
+        def tts(**kw):
+            self.recorded.append(kw["text_parts"][0]["text"])
+            return make_wav([(1.0 + 0.1 * len(self.recorded), 0.5)], sr=24000), "audio/wav", {"n": 1}, "https://fake"
+
+        def design(**kw):
+            self.designed.append(kw["display_name"])
+            n = len(self.designed)
+            return {"id": f"voice_{n}", "display_name": kw["display_name"], "language_code": kw["language_code"],
+                    "gender": kw["gender"], "design_prompt": kw["design_prompt"], "stored": True,
+                    "sample_wav": make_wav([(2.0 + 0.1 * n, 0.5)], sr=24000), "usage": {}, "endpoint": "https://fake",
+                    "request_body": {"store": True}}
+
+        def delete(**kw):
+            self.deleted.append(kw["voice_id"])
+            return True
+        auth = {"provider": "Gemini (Vertex)", "oauth_token": "secret-token", "project": "secret-project", "api_key": ""}
+        for target, name, kw in (
+            (self.mod, "_auth_capabilities", {"return_value": {"has_vertex_oauth": True, "has_vertex_key": True, "has_gemini_key": False}}),
+            (self.mod, "_resolve_voices_auth", {"return_value": auth}),
+            (self.mod, "_resolve_tts_credentials", {"return_value": ("k", "p")}),
+            (self.mod.vl, "synthesize_tts", {"side_effect": tts}),
+            (self.mod.vl, "create_designed_voice", {"side_effect": design}),
+            (self.mod.vl, "delete_designed_voice", {"side_effect": delete}),
+            (self.mod, "_save_dialogue_take", {"return_value": Path("take.wav")}),
+        ):
+            p = patch.object(target, name, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+
+    A = {"id": "A", "character": "Aelira", "voice": "Gacrux", "voice_id": "Gacrux"}
+    M = {"id": "M", "character": "Man", "voice": "Algieba", "voice_id": "Algieba"}
+    SCRIPT = "S1: One.\nS2: Two.\nS1: Three."
+
+    def talk(self, **kw):
+        args = dict(mode="2 Characters (Per-Line Stitch)", script=self.SCRIPT, voice_1=self.A, voice_2=self.M,
+                    library_folder=str(self.lib))
+        args.update(kw)
+        return self.mod.LunaVoiceDialogue.execute(**args).result
+
+    def cast(self, **kw):
+        args = dict(mode="Create & Save Voice", create_character="Lyra", create_voice="Kore",
+                    create_sample_text="Before dawn.", library_folder=str(self.lib))
+        args.update(kw)
+        return self.mod.LunaVoiceLibrary.execute(**args).result
+
+    def design(self, **kw):
+        args = dict(mode="Design & Save Voice", create_character="Elira", design_prompt="Warm and low.",
+                    library_folder=str(self.lib))
+        args.update(kw)
+        return self.mod.LunaVoiceLibrary.execute(**args).result
+
+    # ---- dialogue ------------------------------------------------------------------------------------------------
+
+    def lengths(self, res):
+        return [t["duration_s"] for t in json.loads(res[4])]
+
+    def test_pause_volume_and_saving_keep_the_recordings(self):
+        first = self.talk(pause_ms=450)
+        self.assertEqual(self.recorded, ["One.", "Two.", "Three."])
+        longer = self.talk(pause_ms=900)
+        louder = self.talk(pause_ms=900, voice_2_gain_db=-3.0)
+        saved = self.talk(pause_ms=900, voice_2_gain_db=-3.0, save_take=True, take_name="scene_1")
+        self.assertEqual(len(self.recorded), 3)
+        for res in (longer, louder, saved):
+            self.assertEqual(self.lengths(res), self.lengths(first))
+        self.assertAlmostEqual(longer[3] - first[3], 0.9, places=2)      # two pauses, 450 ms longer each
+        self.assertIn("3 kept", saved[5])
+
+    def test_one_edited_line_is_recorded_alone(self):
+        self.talk()
+        self.talk(script="S1: One.\nS2: Two, changed.\nS1: Three.")
+        self.assertEqual(self.recorded[3:], ["Two, changed."])
+
+    def test_a_new_take_records_again_and_the_old_one_comes_back(self):
+        first = self.talk()
+        second = self.talk(take=2)
+        self.assertEqual(len(self.recorded), 6)
+        self.assertNotEqual(self.lengths(first), self.lengths(second))
+        self.assertEqual(self.lengths(self.talk(take=1)), self.lengths(first))
+        self.assertEqual(len(self.recorded), 6)
+
+    def test_the_same_words_twice_are_two_recordings(self):
+        res = self.talk(script="S1: No.\nS2: Please.\nS1: No.")
+        self.assertEqual(self.recorded, ["No.", "Please.", "No."])
+        self.assertNotEqual(self.lengths(res)[0], self.lengths(res)[2])
+
+    def test_one_character_and_native_multi_keep_theirs_too(self):
+        for kw in (dict(mode="1 Character", script="Alone."), dict(mode="2 Characters (Native Multi-Speaker)")):
+            with self.subTest(mode=kw["mode"]):
+                before = len(self.recorded)
+                a = self.talk(**kw)
+                b = self.talk(save_take=True, **kw)
+                self.assertEqual(len(self.recorded) - before, 1)
+                self.assertEqual(a[3], b[3])
+
+    def test_take_is_the_last_widget(self):
+        ids = [i.id for i in self.mod.LunaVoiceDialogue.GET_SCHEMA().inputs]
+        self.assertEqual(ids[-1], "take")
+
+    # ---- cast ----------------------------------------------------------------------------------------------------
+
+    def test_cast_saves_the_recording_that_was_heard(self):
+        heard = self.cast()
+        saved = self.cast(save_to_library=True)
+        self.assertEqual(len(self.recorded), 1)
+        self.assertEqual(saved[0]["samples"]["full"]["sha256"], heard[0]["samples"]["full"]["sha256"])
+
+    def test_cast_listening_again_records_again(self):
+        self.cast()
+        second = self.cast()
+        self.assertEqual(len(self.recorded), 2)
+        saved = self.cast(save_to_library=True)
+        self.assertEqual(saved[0]["samples"]["full"]["sha256"], second[0]["samples"]["full"]["sha256"])
+
+    def test_cast_refuses_an_existing_card_before_paying(self):
+        self.cast(save_to_library=True)
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            self.cast(save_to_library=True, create_sample_text="Other words.")
+        self.assertEqual(len(self.recorded), 1)
+
+    # ---- design --------------------------------------------------------------------------------------------------
+
+    def test_design_saves_the_voice_that_was_heard(self):
+        heard = self.design()
+        saved = self.design(save_to_library=True, create_sample_text="")
+        self.assertEqual((len(self.designed), self.deleted), (1, []))
+        self.assertEqual(saved[0]["voice_id"], "voice_1")
+        self.assertEqual(saved[0]["samples"]["full"]["sha256"], heard[0]["samples"]["full"]["sha256"])
+        self.assertEqual([c["id"] for c in vl.list_cards(self.lib)], ["Elira--Designed-en-US"])
+
+    def test_design_listening_again_replaces_the_voice_not_kept(self):
+        self.design()
+        self.design()
+        self.assertEqual(self.deleted, ["voice_1"])                      # one unsaved voice at Google at most
+        self.assertEqual(self.design(save_to_library=True)[0]["voice_id"], "voice_2")
+        self.assertEqual((len(self.designed), self.deleted), (2, ["voice_1"]))
+        self.design(create_character="Mira")
+        self.assertEqual(self.deleted, ["voice_1"])                      # a saved voice is never removed
+
+    def test_design_changed_words_make_a_new_voice(self):
+        self.design()
+        saved = self.design(save_to_library=True, design_prompt="Bright and quick.")
+        self.assertEqual((saved[0]["voice_id"], self.deleted), ("voice_2", ["voice_1"]))
+
+    def test_design_refuses_an_existing_card_before_paying(self):
+        self.design(save_to_library=True)
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            self.design(save_to_library=True)
+        self.assertEqual((len(self.designed), self.deleted), (1, []))
+
+    def test_design_failed_save_uses_the_same_voice_next_time(self):
+        with patch.object(self.mod.vl, "synthesize_tts", side_effect=RuntimeError("Google is busy")):
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                self.design(save_to_library=True, create_sample_text="Hello.")
+        saved = self.design(save_to_library=True, create_sample_text="Hello.")
+        self.assertEqual((len(self.designed), saved[0]["voice_id"], self.deleted), (1, "voice_1", []))
+
+    def test_a_voice_a_saved_card_uses_is_never_removed(self):
+        with patch.object(self.mod.vl, "forget_audition", lambda lib: None):      # as if the file was locked
+            self.design(save_to_library=True)
+        self.design(create_character="Mira")
+        self.assertEqual(self.deleted, [])
+
+    def test_a_voice_google_does_not_remove_is_named_in_the_log(self):
+        self.design()
+        with patch.object(self.mod.vl, "delete_designed_voice", side_effect=RuntimeError("HTTP 500")):
+            res = self.design()
+        self.assertIn("voice_1", res[5])
+        self.assertIn("not removed", res[5])
+
+    def test_nothing_secret_is_kept_on_disk(self):
+        self.design()
+        self.cast()
+        self.talk()
+        for f in self.lib.rglob("*"):
+            if f.is_file() and f.suffix != ".wav":
+                text = f.read_text(encoding="utf-8")
+                self.assertNotIn("secret-token", text)
+                self.assertNotIn("secret-project", text)
+
+    def test_old_recordings_are_pruned(self):
+        with patch.object(self.mod.vl, "RECORDINGS_KEPT", 4):
+            for i in range(7):
+                self.talk(mode="1 Character", script=f"Line {i}.")
+        self.assertEqual(len(list((self.lib / ".takes").glob("*.wav"))), 4)
+        self.talk(mode="1 Character", script="Line 6.")
+        self.assertEqual(len(self.recorded), 7)
 
 
 if __name__ == "__main__":

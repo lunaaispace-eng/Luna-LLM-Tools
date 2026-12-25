@@ -22,6 +22,8 @@ Each saved character lives in its own folder so external apps and workflows shar
 ```text
 <library_root>/
   .voices_catalog_vertex.json   # local 24h cache of public voice metadata ($0 browsing, zero secrets)
+  .takes/                       # the last 400 recorded lines, so a new pause or volume never records them again
+  .audition/                    # the designed voice you listened to last, until you save or replace it
   Character--Voice/
     card.json                   # character, voice, voice_source, voice_id, voice_meta, directions, SHA-256
     full.wav                    # clean full reference WAV (24 kHz, 16-bit mono PCM)
@@ -48,12 +50,12 @@ Use the top pills on the node face to switch modes, **`⚙`** to toggle extra se
 - Browse and filter the locally cached catalog by **Search** (name, accent, timbre, persona), **Language** (53 locales), **Gender**, and **Pitch** at \$0.
 - Click any row to select it (highlights in accent gold and sets `extended_voice_id`).
 - Fill in **`create_character`**, **`create_project`**, optional **`create_direction`**, and a neutral ~18–24 word **`create_sample_text`**.
-- Keep **`save_to_library = false`** to audition first (listen via **`▶ Full`** / **`▶ 5s`** on the `LAST` card); toggle **`save_to_library = true`** once approved to write `card.json`, `full.wav`, and an auto-detected phrase-boundary `trim_5s.wav` into the library.
+- Keep **`save_to_library = false`** to audition first (listen via **`▶ Full`** / **`▶ 5s`** on the `LAST` card); each run records a new reading. Toggle **`save_to_library = true`** once approved: it saves the recording you just heard, with no new call, as `card.json`, `full.wav`, and an auto-detected phrase-boundary `trim_5s.wav`.
 
 ### 3. `Design Custom` — Invent a Persistent Character Voice
 - Describe **permanent vocal traits only** in **`design_prompt`** (*age, vocal texture, pitch, accent, cadence, warmth* — keep temporary emotions for dialogue scenes later), set **`create_character`**, **`create_project`**, **`design_language`**, and **`design_gender`**.
-- **Audition (`save_to_library = false`):** returns the generated preview WAV immediately and automatically deletes the temporary voice from Google Cloud so auditions do not consume your 200-voice project limit.
-- **Lock (`save_to_library = true`):** stores the persistent `voice_...` ID in your Google project, synthesizes your neutral **`create_sample_text`** in that voice (or falls back to the preview audio if blank), and saves `card.json` + `full.wav` + `trim_5s.wav` locally.
+- **Audition (`save_to_library = false`):** designs a voice and plays its preview. That voice waits until you save it or design another one; the one it replaces is removed from your Google project, so at most one unsaved voice counts toward your 200-voice limit.
+- **Lock (`save_to_library = true`):** keeps the voice you just heard (a new one is designed only if you changed its description, name, language or gender), with its persistent `voice_...` ID in your Google project, synthesizes your neutral **`create_sample_text`** in that voice (or falls back to the preview audio if blank), and saves `card.json` + `full.wav` + `trim_5s.wav` locally.
 
 ---
 
@@ -70,6 +72,8 @@ Accepts locked voices either wired from `Luna-VoiceLibrary` (`voice_1`..`voice_4
   Controls `pause_ms` and per-speaker `voice_1_gain_db` / `voice_2_gain_db`. Outputs the stitched mix (`audio`), timeline-aligned isolated tracks (`speaker_1_audio`, `speaker_2_audio`), exact duration (`seconds`), and per-turn timestamps (`timing_json`).
 - **`2 · Multi`:** Sends both speakers in a single native multi-speaker call for rapid banter (outputs `audio`; isolated stems are `None`).
 - **`3–4 · Stitch`:** Ensemble scenes using `S1:`..`S4:` or character names (wire a second `Luna-VoiceLibrary` into `voice_3` / `voice_4` or pick from dropdowns), with per-speaker gains and 4 timeline-aligned stems (`speaker_1_audio`..`speaker_4_audio`).
+- **`take`:** every recorded line is kept. Change `pause_ms`, a gain or `save_take` and you hear the same performance, with no new call. A line whose words, voice or direction you edit is recorded again by itself. Set another `take` number to record all lines anew; go back to a number to get its recordings back. The log says how many lines were recorded and how many were kept.
+- A card that already exists is refused before any paid call, in Cast and in Design (turn on `overwrite_existing` to replace it).
 - **Saving takes (`⚙` → `save_take`):** writes the rendered WAV and a JSON receipt (prompts, styles, timings, SHA-256 — never credentials) into `<ComfyUI>/output/Luna_Voices/` using `take_name` or an automatic UTC timestamp.
 
 ## Cost Awareness

@@ -201,6 +201,38 @@ def _synthesize_single_or_multi(
     )
 
 
+def _record(lib: Path, *, provider: str, model: str, turns: list[dict], speakers: list[dict], take: str,
+            reuse: bool = True) -> tuple[bytes, dict, str, bool]:
+    """(WAV, usage, endpoint, kept): the recording made before for exactly this, else a new paid one, which is kept.
+
+    reuse False records again and keeps the new one in its place."""
+    key = vl.recording_key(provider=provider, model=model, turns=turns, speakers=speakers, take=take)
+    before = vl.read_recording(lib, key) if reuse else None
+    if before is not None:
+        return before, {}, "", True
+    raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
+        provider=provider, model=model, turns=turns, speakers=speakers, region="global")
+    vl.write_recording(lib, key, raw_wav)
+    return raw_wav, usage, endpoint, False
+
+
+def _remove_unsaved_voice(lib: Path, kept: dict) -> str:
+    """Remove a designed voice nobody saved from the Google project; "" or a log line when Google did not.
+
+    It cannot be undone, so a voice that any card of the library uses is never removed."""
+    if any(vl.card_voice_id(card) == kept["id"] for card in vl.list_cards(lib)):
+        return ""
+    try:
+        auth = _resolve_voices_auth(kept["provider"])
+        vl.delete_designed_voice(
+            provider=kept["provider"], voice_id=kept["id"], api_key=auth["api_key"],
+            oauth_token=auth["oauth_token"], project=auth["project"], region="global")
+        return ""
+    except Exception as exc:
+        return (f"The earlier, unsaved voice {kept['id']} was not removed from your Google project: "
+                f"{vl.scrub_secrets(str(exc))}")
+
+
 def _library_dir(override: str = "") -> Path:
     return vl.resolve_library_dir(override, comfy_root=_comfyui_root(), env=_merged_env())
 
@@ -536,20 +568,37 @@ class LunaVoiceLibrary(io.ComfyNode):
             if not d_prompt:
                 raise ValueError("Enter design_prompt (permanent vocal traits) in Design & Save Voice mode.")
 
-            auth = _resolve_voices_auth(provider)
-            designed = vl.create_designed_voice(
-                provider=provider,
-                model=model,
-                display_name=char_name,
-                design_prompt=d_prompt,
-                language_code=str(design_language or "en-US").strip(),
-                gender=str(design_gender or "female").strip().lower(),
-                store=True,
-                api_key=auth["api_key"],
-                oauth_token=auth["oauth_token"],
-                project=auth["project"],
-                region="global",
-            )
+            v_label = f"Designed ({design_language})"
+            if save_to_library:
+                vl.refuse_existing_card(lib, char_name, v_label, overwrite_existing)
+
+            # Saving keeps the voice that was listened to. A new one is designed only when none was, or the words changed.
+            language = str(design_language or "en-US").strip()
+            gender = str(design_gender or "female").strip().lower()
+            key = vl.recording_key(provider=provider, model=model, name=char_name, prompt=d_prompt,
+                                   language=language, gender=gender)
+            earlier = vl.kept_audition(lib)
+            note = ""
+            if save_to_library and earlier and earlier["key"] == key:
+                designed = earlier
+            else:
+                auth = _resolve_voices_auth(provider)
+                designed = vl.create_designed_voice(
+                    provider=provider,
+                    model=model,
+                    display_name=char_name,
+                    design_prompt=d_prompt,
+                    language_code=language,
+                    gender=gender,
+                    store=True,
+                    api_key=auth["api_key"],
+                    oauth_token=auth["oauth_token"],
+                    project=auth["project"],
+                    region="global",
+                )
+                vl.keep_audition(lib, key, provider, designed)
+                if earlier and earlier.get("id") and earlier["id"] != designed["id"]:
+                    note = _remove_unsaved_voice(lib, earlier)   # one unsaved voice in the project at most
             voice_id = designed["id"]
             sample_text = str(create_sample_text or "").strip()
             style = " ".join(p for p in (str(create_direction or "").strip(), str(create_common_direction or "").strip()) if p)
@@ -570,27 +619,11 @@ class LunaVoiceLibrary(io.ComfyNode):
                 usage = {"design": usage, "sample": synth_usage}
                 endpoint = synth_ep
 
-            # Audition-only: immediately remove temporary stored voice from Google Cloud so project quota stays clean.
-            if not save_to_library and voice_id and designed.get("stored"):
-                try:
-                    vl.delete_designed_voice(
-                        provider=provider,
-                        voice_id=voice_id,
-                        api_key=auth["api_key"],
-                        oauth_token=auth["oauth_token"],
-                        project=auth["project"],
-                        region="global",
-                    )
-                except Exception:
-                    pass
-                voice_id = ""
-
             if not raw_wav:
                 raise RuntimeError("Voice Design returned no preview audio.")
 
             full_wav, full_meta, short_wav, short_meta = vl.auto_trim_voice_sample(raw_wav)
             tags = [t.strip() for t in str(create_tags or "").split(",") if t.strip()]
-            v_label = f"Designed ({design_language})"
             v_meta = {
                 "display_name": designed["display_name"],
                 "language_code": designed["language_code"],
@@ -622,6 +655,7 @@ class LunaVoiceLibrary(io.ComfyNode):
                     prebuilt_short_wav=short_wav,
                     prebuilt_short_note=short_meta.get("phrase_boundary", ""),
                 )
+                vl.forget_audition(lib)
                 status = f"Designed & saved voice card '{card['id']}' ({voice_id}) to {lib / card['id']}"
             else:
                 card = {
@@ -646,7 +680,8 @@ class LunaVoiceLibrary(io.ComfyNode):
                     "samples": {"full": full_meta, "trim_5s": short_meta},
                 }
                 card["label"] = vl.card_label(card)
-                status = "Audition only (save_to_library is OFF — nothing written to Voice Library)"
+                status = ("Audition only (save_to_library is OFF — nothing written to Voice Library). "
+                          "Turn it on to save exactly this voice; design again to replace it.")
 
             preview_full = _write_temp_preview(card["id"] + "_full", full_wav)
             preview_5s = _write_temp_preview(card["id"] + "_5s", short_wav)
@@ -656,6 +691,7 @@ class LunaVoiceLibrary(io.ComfyNode):
             hint, budget = vl.build_ref2va_prompt_hint(card, chosen_dur)
             log = "\n".join([
                 status,
+                *([note] if note else []),
                 f"Character: {card['character']} | Voice ID: {voice_id or '(audition)'} | Model: {model} ({provider})",
                 f"Full: {full_meta['duration_s']:.2f}s | 5s trim: {short_meta['duration_s']:.2f}s ({short_meta.get('phrase_boundary', '')})",
                 f"Endpoint: {endpoint}",
@@ -704,12 +740,17 @@ class LunaVoiceLibrary(io.ComfyNode):
                 "text": sample_text,
                 **({"style": style} if style else {}),
             }
-            raw_wav, mime, usage, endpoint = _synthesize_single_or_multi(
+            if save_to_library:
+                vl.refuse_existing_card(lib, char_name, voice_display, overwrite_existing)
+            # Listening records; saving keeps the recording that was listened to.
+            raw_wav, usage, endpoint, kept = _record(
+                lib,
                 provider=provider,
                 model=model,
                 turns=[{"text": sample_text, **({"style": style} if style else {})}],
                 speakers=[{"voice": chosen_voice_id}],
-                region="global",
+                take="cast",
+                reuse=bool(save_to_library),
             )
             full_wav, full_meta, short_wav, short_meta = vl.auto_trim_voice_sample(raw_wav)
             tags = [t.strip() for t in str(create_tags or "").split(",") if t.strip()]
@@ -774,7 +815,7 @@ class LunaVoiceLibrary(io.ComfyNode):
                 status,
                 f"Character: {card['character']} ({voice_display} / {chosen_voice_id}) | Model: {model} ({provider})",
                 f"Full: {full_meta['duration_s']:.2f}s | 5s trim: {short_meta['duration_s']:.2f}s ({short_meta.get('phrase_boundary', '')})",
-                f"Endpoint: {endpoint} | Tokens: {usage}",
+                "The recording you listened to, no new call." if kept else f"Endpoint: {endpoint} | Tokens: {usage}",
             ])
             _emit_result({
                 "node": "Luna-VoiceLibrary",
@@ -946,6 +987,14 @@ class LunaVoiceDialogue(io.ComfyNode):
                     "voice_4", optional=True,
                     tooltip="Optional fourth locked voice card from a second Luna-VoiceLibrary node (overrides voice_4_select).",
                 ),
+                # Appended last (2026-12-25), so saved widget positions stay stable.
+                io.Int.Input(
+                    "take", default=1, min=1, max=9999, step=1, optional=True,
+                    tooltip="Every recorded line is kept: change the pause, a volume or save_take and you hear the same "
+                            "performance, with no new call. A line whose words, voice or direction change is recorded "
+                            "again by itself. Another number records all lines anew; going back to a number brings its "
+                            "recordings back.",
+                ),
             ],
             outputs=[
                 io.Audio.Output(
@@ -1011,6 +1060,7 @@ class LunaVoiceDialogue(io.ComfyNode):
         voice_4_gain_db: float = 0.0,
         voice_3: dict | None = None,
         voice_4: dict | None = None,
+        take: int = 1,
     ) -> io.NodeOutput:
         lib = _library_dir(library_folder)
         card_1 = voice_1 if isinstance(voice_1, dict) and vl.card_voice_id(voice_1) else vl.load_card(lib, voice_1_select)
@@ -1035,6 +1085,24 @@ class LunaVoiceDialogue(io.ComfyNode):
 
         total_usage: list[dict] = []
         endpoint = ""
+        n_new = n_kept = 0
+        spoken: dict[str, int] = {}
+
+        def record(turns: list[dict], speakers: list[dict]) -> bytes:
+            """The kept recording of these words, or a new one. The same words said twice are two recordings."""
+            nonlocal endpoint, n_new, n_kept
+            said = json.dumps([turns, speakers], sort_keys=True)
+            spoken[said] = spoken.get(said, 0) + 1
+            raw, usage, used, kept = _record(
+                lib, provider=provider, model=model, turns=turns, speakers=speakers, take=f"{int(take)}.{spoken[said]}")
+            if kept:
+                n_kept += 1
+            else:
+                n_new += 1
+                endpoint = used
+                total_usage.append(usage)
+            return raw
+
         s3_out = None
         s4_out = None
 
@@ -1051,14 +1119,7 @@ class LunaVoiceDialogue(io.ComfyNode):
             if nm:
                 note, line = nm.group(1).strip(), nm.group(2).strip()
             style = vl.compose_style(card_1, scene_direction, note)
-            raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
-                provider=provider,
-                model=model,
-                turns=[{"text": line, **({"style": style} if style else {})}],
-                speakers=[{"voice": vl.card_voice_id(card_1)}],
-                region="global",
-            )
-            total_usage.append(usage)
+            raw_wav = record([{"text": line, **({"style": style} if style else {})}], [{"voice": vl.card_voice_id(card_1)}])
             final_wav, meta, _, _ = vl.auto_trim_voice_sample(raw_wav)
             dur = meta["duration_s"]
             audio_out = _wav_bytes_to_comfy_audio(final_wav)
@@ -1077,14 +1138,8 @@ class LunaVoiceDialogue(io.ComfyNode):
             for turn in turns:
                 card = cards_by_slot[turn["slot"]]
                 style = vl.compose_style(card, scene_direction, turn["note"])
-                raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
-                    provider=provider,
-                    model=model,
-                    turns=[{"text": turn["text"], **({"style": style} if style else {})}],
-                    speakers=[{"voice": vl.card_voice_id(card)}],
-                    region="global",
-                )
-                total_usage.append(usage)
+                raw_wav = record([{"text": turn["text"], **({"style": style} if style else {})}],
+                                 [{"voice": vl.card_voice_id(card)}])
                 clean_wav, _, _, _ = vl.auto_trim_voice_sample(raw_wav)
                 rendered.append((
                     turn["slot"], clean_wav, turn["text"],
@@ -1119,17 +1174,10 @@ class LunaVoiceDialogue(io.ComfyNode):
                     "speaker": turn["speaker_id"],
                     **({"style": style} if style else {}),
                 })
-            raw_wav, _, usage, endpoint = _synthesize_single_or_multi(
-                provider=provider,
-                model=model,
-                turns=req_turns,
-                speakers=[
-                    {"speaker": "S1", "voice": vl.card_voice_id(card_1)},
-                    {"speaker": "S2", "voice": vl.card_voice_id(card_2)},
-                ],
-                region="global",
-            )
-            total_usage.append(usage)
+            raw_wav = record(req_turns, [
+                {"speaker": "S1", "voice": vl.card_voice_id(card_1)},
+                {"speaker": "S2", "voice": vl.card_voice_id(card_2)},
+            ])
             final_wav, meta, _, _ = vl.auto_trim_voice_sample(raw_wav)
             dur = meta["duration_s"]
             audio_out = _wav_bytes_to_comfy_audio(final_wav)
@@ -1158,6 +1206,7 @@ class LunaVoiceDialogue(io.ComfyNode):
                 "model": model,
                 "region": "global",
                 "endpoint": endpoint,
+                "take": int(take),
                 "voice_1": _card_ref(card_1),
                 **({"voice_2": _card_ref(card_2)} if card_2 else {}),
                 **({"voice_3": _card_ref(card_3)} if card_3 else {}),
@@ -1181,7 +1230,8 @@ class LunaVoiceDialogue(io.ComfyNode):
         log_lines = [
             f"Mode: {mode} | Model: {model} ({provider}) | Duration: {dur:.2f}s",
             " | ".join(cast_parts),
-            f"Turns: {len(timings)} | Endpoint: {endpoint}",
+            f"Turns: {len(timings)} | Take {int(take)}: {n_new} recorded now, {n_kept} kept from before"
+            + (f" | Endpoint: {endpoint}" if endpoint else ""),
         ]
         if saved_path:
             log_lines.append(f"Saved: {saved_path}")
@@ -1191,6 +1241,9 @@ class LunaVoiceDialogue(io.ComfyNode):
             "preview_take": preview_name,
             "duration_s": dur,
             "turns": len(timings),
+            "recorded": n_new,
+            "kept": n_kept,
+            "take": int(take),
             "saved_path": saved_path,
         })
         return io.NodeOutput(audio_out, s1_out, s2_out, float(dur), timing_json, "\n".join(log_lines), s3_out, s4_out)
