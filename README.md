@@ -26,8 +26,9 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - API keys go in a text file named `.env` in the main ComfyUI folder (`ComfyUI/.env`, next to `custom_nodes`), one per
   line, for example `GEMINI_API_KEY=your_key`. Copy the blank [.env.example](.env.example) there, rename the copy to
   `.env` and paste your keys; if you already have a `.env`, add the lines to it. The names are `GEMINI_API_KEY`,
-  `OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY` and `VERTEX_API_KEY`; they also work as environment variables.
-  Keys are never saved in a workflow.
+  `OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `VERTEX_API_KEY`, `VERTEX_PROJECT`, and (optionally for
+  Vertex AI extended voices & Voice Design) `GOOGLE_APPLICATION_CREDENTIALS`; they also work as environment variables.
+  Keys and credentials are never saved in a workflow.
 
 ## Node tree
 
@@ -56,13 +57,17 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - **Luna-GrokVideoFrames**: Grok video from start and end frames.
 - **Luna-GrokVideoEdit**: Grok video edit with your API key.
 - **Luna-GrokVideoExtend**: Grok video extension with your API key.
-- **Luna-VoiceLibrary**: Manages, auditions, creates and locks reusable character voice cards (`luna.voice-card/v1`)
-  using prebuilt Gemini 3.8 TTS voices (Vertex or Gemini API, plain stdlib HTTP — no extra Python packages). Outputs
+- **Luna-VoiceLibrary**: Manages, casts, designs, auditions and locks reusable character voice cards
+  (`luna.voice-card/v1`) on disk using **Gemini 3.8 TTS** (`Gemini (Vertex)` OAuth2/API key or prepaid `Gemini` API key).
+  Includes **`Use Saved ($0)`** offline playback, **`Cast (2,150)`** searchable in-node browser across all 2,150+ studio
+  voices, and **`Design Custom`** persistent custom `voice_...` personas with automatic audition cleanup. Outputs
   `LUNA_VOICE_CARD`, clean WAV `AUDIO` references (`ref_audio_1`/`ref_audio_2`, auto-selecting ~5s phrase trims for
   2-speaker MiniMax H3 scenes), and copy-ready `<Audio N>` Ref2VA prompt hints.
-- **Luna-VoiceDialogue**: Generates clean 1-character or 2-character studio dialogue WAVs (per-line stitched with
-  isolated stems, `pause_ms`, per-speaker gain, and exact `timing_json`, or single-call native multi-speaker) from
-  wired `LUNA_VOICE_CARD` inputs or standalone library dropdowns. Guide: [docs/README-Voice_Library.md](docs/README-Voice_Library.md).
+- **Luna-VoiceDialogue**: Generates clean 1-to-4 character studio dialogue WAVs (**`1 Char`**, **`2 · Stitch`**,
+  **`2 · Multi`**, **`3–4 · Stitch`**) from wired `LUNA_VOICE_CARD` inputs or standalone library dropdowns, with
+  `[acting note]` per-line direction, live pre-run cost estimates, up to 4 timeline-aligned speaker stems
+  (`speaker_1_audio`..`speaker_4_audio`), exact `seconds`, and `timing_json`. Guide:
+  [docs/README-Voice_Library.md](docs/README-Voice_Library.md).
 - The image and video nodes above also turn an @image1 typed into their `prompt` into the tag their model reads
   (details: [docs/README-LLM_Prompt.md](docs/README-LLM_Prompt.md), @ names).
 - Each of them takes `refs` (last input, from Luna-ImageLoader, Luna-H3-AssetLoader or Luna-H3-RefsOut). Luna-GPTImage,
