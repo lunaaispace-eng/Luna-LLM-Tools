@@ -41,7 +41,7 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
 - Both writers send `refs` pictures each at its own size after `Image N (role, WxH)`, and each clip as 4 stills (first and
   last included) after `Video K, frame F of N (WxH)`. The clip sounds, standalone sounds, song and vocal stem go only where the
   model takes audio (Gemini, Gemini (Vertex) and Gemini (Antigravity) without Gemma; Gemma 4 with its projector on
-  Luna-LLMPrompt). Elsewhere the brief names no sound and `@audioN` becomes words with a warning.
+  Luna-LLMPrompt). Every writer gets their names, so `@audioN` becomes its tag.
 - **Luna-StylePrompt**: Picks an image style from a categorized library.
 - **Luna-CombineStyles**: Blends up to 3 styles; the first one leads.
 - **Luna-LoadImageForCaption**: Loads the next uncaptioned image in a folder, one per run.

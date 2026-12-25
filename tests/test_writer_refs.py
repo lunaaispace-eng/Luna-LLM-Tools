@@ -1,5 +1,5 @@
 """Both writers send what `refs` holds: its clips as labelled stills, its sounds on routes that take audio, and a brief
-that names no sound on a route that hears none; Luna-LLMPrompt's `fps` socket.
+that names every sound whether or not the writer hears it; Luna-LLMPrompt's `fps` socket.
 
 Rules: Luna-LLM-Tools SPEC lines 50-52 and 57-63 (2026-11-16, 2026-11-20). Every model call is stubbed and records what
 it would be given: no test calls a paid API, loads a model or reads a real key.
@@ -128,50 +128,59 @@ class ClipStillsTest(_Base, unittest.TestCase):
 
 
 class OpenAIRouteTest(_Base, unittest.TestCase):
-    """2 pictures, 1 clip of 30 frames with a sound, 1 standalone sound, a song: OpenAI hears nothing."""
+    """2 pictures, 1 clip of 30 frames with a sound, 1 standalone sound, a song: OpenAI hears nothing, and
+    still gets every sound's name and tag, because the prompt it writes is for a model that has them (2026-12-25)."""
 
-    def test_pictures_then_stills_no_audio_brief_without_sound(self):
-        out, name, kwargs, content = self.run_api(refs=self.asset_refs())
+    def test_pictures_then_stills_no_audio_brief_names_the_sounds(self):
+        refs = self.asset_refs()
+        out, name, kwargs, content = self.run_api(refs=refs)
         self.assertEqual(name, "_send_chat_completion")
         self.assertEqual(self.labels(content), ["Image 1 (10x6)", "Image 2 (12x8)"] + self.still_labels())
         self.assertEqual([c["type"] for c in content], ["text"] + ["text", "image_url"] * 6)
         self.assertNotIn("audio", json.dumps([c["type"] for c in content]))
         block = _pictures_block(content[0]["text"])
-        self.assertNotIn("<Audio", block)
-        self.assertNotIn("Song:", block)
-        self.assertNotIn("Vocals:", block)
+        self.assertEqual(block, self.ln.put_names_line(refs["brief"], refs["naming"], "minimax"))
         self.assertIn("<Video 1> = 1.25 s, a dance.", block)
-        self.assertIn("@audio1 = not sent; @audio2 = not sent.", block)
+        self.assertIn("@audio2 = <Audio 2>", block)
+        self.assertIn("Song:", block)
         self.assertIn("From refs: 4 still(s) of 1 clip(s), 0 sound(s).", out[2])
 
-    def test_at_audio_becomes_words_and_warns(self):
-        out, *_ = self.run_api(reply="Sing to @audio2", refs=self.asset_refs())
-        self.assertEqual(out[0], "Sing to the sound")
-        self.assertIn("@audio2 is not sent to the model as a reference", out[2])
+    def test_at_audio_becomes_its_tag(self):
+        kw = dict(user_prompt="@audio2 is her voice", refs=self.asset_refs())
+        out, *_ = self.run_api(reply="Sing to @audio2", **kw)
+        self.assertEqual(out[0], "Sing to <Audio 2>")
+        self.assertNotIn("not sent", out[2])
 
-    def test_wired_brief_equal_to_refs_brief_is_rebuilt(self):
+    def test_at_audio_becomes_its_tag_on_claude(self):
+        with mock.patch.object(self.api, "_send_anthropic", lambda *a, **k: "Sing to @audio2"), \
+                mock.patch.object(self.api, "_resolve_api_key", lambda *a, **k: "k"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            out = self.api.LLMPromptAPINode.execute(**_node_kw(
+                provider="Anthropic", model_name="claude-opus-5-5", user_prompt="@audio2 is her voice",
+                refs=self.asset_refs())).args
+        self.assertEqual(out[0], "Sing to <Audio 2>")
+        self.assertNotIn("not sent", out[2])
+
+    def test_wired_brief_equal_to_refs_brief_is_the_same_text(self):
         refs = self.asset_refs()
         _, _, _, content = self.run_api(refs=refs, asset_brief=refs["brief"])
         block = _pictures_block(content[0]["text"])
-        self.assertEqual(block, self.ln.inventory(refs["items"], self.ln.without_sound(refs["naming"]), "minimax",
-                                                  hear=False))
-        self.assertNotIn("<Audio", block)
+        self.assertEqual(block, self.ln.put_names_line(refs["brief"], refs["naming"], "minimax"))
 
-    def test_other_wired_brief_loses_sound_sentences(self):
+    def test_other_wired_brief_keeps_its_sound_sentences(self):
         refs = self.asset_refs()
         out, _, _, content = self.run_api(refs=refs, asset_brief="Hero dances. <Audio 1> = rain. Song: x.")
         block = _pictures_block(content[0]["text"])
-        self.assertEqual(block, "Hero dances.\n" + self.ln.names_line(self.ln.without_sound(refs["naming"]),
-                                                                       "minimax"))
-        notes = [line for line in out[2].splitlines() if "left out" in line]
-        self.assertEqual(notes, ["2 sentence(s) of the asset_brief left out: they name a sound, and this route "
-                                 "sends the model no sound."])
+        self.assertEqual(block, self.ln.put_names_line("Hero dances. <Audio 1> = rain. Song: x.", refs["naming"],
+                                                       "minimax"))
+        self.assertIn("<Audio 1> = rain. Song: x.", block)
+        self.assertNotIn("left out", out[2])
 
     def test_gemma_on_gemini_hears_nothing(self):
         out, name, kwargs, content = self.run_api(provider="Gemini", model_name="gemma-4-31b-it",
                                                   refs=self.asset_refs())
         self.assertEqual(kwargs["audio"], [])
-        self.assertNotIn("<Audio", _pictures_block(content[0]["text"]))
+        self.assertIn("<Audio 2>", _pictures_block(content[0]["text"]))
 
 
 class GeminiRouteTest(_Base, unittest.TestCase):
@@ -216,7 +225,7 @@ class GeminiRouteTest(_Base, unittest.TestCase):
         self.assertIn("Song (1.00 s)", [a[0] for a in kwargs["audio"][1:]])
         self.assertEqual(len(kwargs["audio"]), 5)
 
-    def test_encode_failure_sends_none_and_brief_names_none(self):
+    def test_encode_failure_sends_none_and_brief_still_names_them(self):
         real = self.api._audio_to_wav
         refs = self.asset_refs()
         wired = _sound(2.0)
@@ -230,8 +239,8 @@ class GeminiRouteTest(_Base, unittest.TestCase):
         self.assertEqual(len(kwargs["audio"]), 1)                 # only the wired `audio`, today's path
         self.assertIsInstance(kwargs["audio"][0], bytes)
         block = _pictures_block(content[0]["text"])
-        self.assertNotIn("<Audio", block)
-        self.assertEqual(out[0], "Sing to the sound")
+        self.assertIn("<Audio 2>", block)
+        self.assertEqual(out[0], "Sing to <Audio 2>")
         notes = [line for line in out[2].splitlines() if line.startswith("The refs sounds are not sent")]
         self.assertEqual(len(notes), 1, out[2])
         self.assertIn("could not be encoded", notes[0])
@@ -297,12 +306,11 @@ class GGUFRouteTest(_Base, unittest.TestCase):
         media = seen["media_content"]
         self.assertEqual(self.gguf_labels(media), ["Image 1 (10x6)", "Image 2 (12x8)"] + self.still_labels())
         self.assertFalse(any(m["type"] == "audio_url" for m in media))
-        block = _pictures_block(seen["user_prompt"])
-        self.assertNotIn("<Audio", block)
-        self.assertNotIn("Song:", block)
-        self.assertIn("@audio1 = not sent; @audio2 = not sent.", block)
-        self.assertEqual(out[0], "Sing to the sound")
-        self.assertIn("@audio2 is not sent to the model as a reference", out[2])
+        refs = self.asset_refs()
+        self.assertEqual(_pictures_block(seen["user_prompt"]),
+                         self.ln.put_names_line(refs["brief"], refs["naming"], "minimax"))
+        self.assertEqual(out[0], "Sing to <Audio 2>")
+        self.assertNotIn("not sent", out[2])
 
     def test_audio_adapter(self):
         try:
@@ -330,10 +338,10 @@ class GGUFRouteTest(_Base, unittest.TestCase):
         refs["song"] = _sound(61.0)
         out, seen = self.run_gguf(takes_audio=True, refs=refs)
         self.assertFalse(any(m["type"] == "audio_url" for m in seen["media_content"]))
-        self.assertNotIn("<Audio", _pictures_block(seen["user_prompt"]))
+        self.assertIn("<Audio 2>", _pictures_block(seen["user_prompt"]))
         self.assertIn("The refs sounds are not sent: Song is 61.0 s, over this route's 60 s", out[2])
 
-    def test_audio_adapter_encode_failure_sends_none_and_brief_names_none(self):
+    def test_audio_adapter_encode_failure_sends_none_and_brief_still_names_them(self):
         def boom(audio):
             raise ImportError("No module named 'torchaudio'")
         with mock.patch.object(self.gguf, "_audio_to_content", boom):
@@ -341,10 +349,8 @@ class GGUFRouteTest(_Base, unittest.TestCase):
         self.assertFalse(any(m["type"] == "audio_url" for m in seen["media_content"]))
         self.assertNotIn("Audio 1 (", " ".join(self.gguf_labels(seen["media_content"])))
         block = _pictures_block(seen["user_prompt"])
-        self.assertNotIn("<Audio", block)
-        self.assertIn("@audio1 = not sent; @audio2 = not sent.", block)
-        self.assertEqual(out[0], "Sing to the sound")
-        self.assertIn("@audio2 is not sent to the model as a reference", out[2])
+        self.assertIn("@audio2 = <Audio 2>", block)
+        self.assertEqual(out[0], "Sing to <Audio 2>")
         notes = [line for line in out[2].splitlines() if line.startswith("The refs sounds are not sent")]
         self.assertEqual(len(notes), 1, out[2])
         self.assertIn("could not be encoded", notes[0])
@@ -405,11 +411,10 @@ class GGUFRouteTest(_Base, unittest.TestCase):
              mock.patch.object(self.gguf, "_read_gguf_arch", lambda p: "gemma4"):
             self.assertFalse(self.gguf._gguf_takes_audio("t.gguf"))
 
-    def test_rebuilt_empty_brief_does_not_fall_back_to_the_refs_brief(self):
-        # Only a song and no naming or items: the brief for a route without sound is empty, not the refs brief.
+    def test_a_song_alone_is_still_named(self):
         refs = {"images": [], "song": _sound(), "brief": SONG_LINE}
         _, seen = self.run_gguf(refs=refs)
-        self.assertNotIn("PICTURES", seen["user_prompt"])
+        self.assertEqual(_pictures_block(seen["user_prompt"]), SONG_LINE)
 
 
 class ImageLoaderRefsTest(_Base, unittest.TestCase):
@@ -435,10 +440,9 @@ class ImageLoaderRefsTest(_Base, unittest.TestCase):
                 self.assertEqual(_pictures_block(seen["user_prompt"]), expected_block)
                 self.assertEqual(out[2], "Pictures: 2 from refs.")
 
-    def test_brief_helper_untouched_without_sound(self):
+    def test_brief_helper_keeps_the_brief(self):
         refs = self.loader_refs()
-        state = self.gguf._naming_prepare("", refs, "", None, 2, hear=False)
-        self.assertFalse(state["rebuilt"])
+        state = self.gguf._naming_prepare("", refs, "", None, 2)
         self.assertEqual(state["brief"], self.ln.put_names_line(refs["brief"], refs["naming"], "cloud"))
 
 

@@ -3462,10 +3462,10 @@ def _refs_sounds_encode_note(sounds) -> str:
         except Exception as e:
             reason = str(e).encode("ascii", "replace").decode("ascii")
             return (f"The refs sounds are not sent: {label.split(' (')[0]} could not be encoded "
-                    f"({type(e).__name__}: {reason}); the brief names no sound.")
+                    f"({type(e).__name__}: {reason}); the brief still names them.")
         if not ok:
             return (f"The refs sounds are not sent: {label.split(' (')[0]} could not be encoded (no samples); "
-                    f"the brief names no sound.")
+                    f"the brief still names them.")
     return ""
 
 
@@ -4116,8 +4116,8 @@ class LLMPromptAPINode(io.ComfyNode):
                             "shrink. Each clip goes as 4 stills, first and last included, each after 'Video K, "
                             "frame F of N (WxH)', on every route that takes pictures. Its sounds (clip sounds, "
                             "sounds, song, vocal stem) go only on routes that take audio (Gemini, Gemini (Vertex) "
-                            "and Gemini (Antigravity), no Gemma); on the others the brief names no sound. Without a "
-                            "wired asset_brief, the brief in refs becomes the PICTURES block."),
+                            "and Gemini (Antigravity), no Gemma); the others still get their names, so @audioN "
+                            "becomes its tag. Without a wired asset_brief, the brief in refs becomes the PICTURES block."),
             ],
             outputs=[
                 io.String.Output("positive", display_name="positive"),
@@ -4250,16 +4250,12 @@ class LLMPromptAPINode(io.ComfyNode):
 
         # The sounds in `refs`, each after its label, on a route that takes audio only (the same check as the
         # `audio` input: AUDIO_PROTOCOLS, no Gemma). The refs song is left out when it is the wired `audio` itself.
-        ref_sounds, hears, hear_note = _refs_sounds(refs, audio), True, ""
-        if _refs_sounds(refs):
-            hears = _api_takes_audio(provider, model_name)
-            if hears:
-                hear_note = _sounds_too_long(ref_sounds, _AUDIO_MAX_SECONDS) or _refs_sounds_encode_note(ref_sounds)
-                hears = not hear_note
-            if not hears:
+        ref_sounds, hear_note = [], ""
+        if _refs_sounds(refs) and _api_takes_audio(provider, model_name):
+            ref_sounds = _refs_sounds(refs, audio)
+            hear_note = _sounds_too_long(ref_sounds, _AUDIO_MAX_SECONDS) or _refs_sounds_encode_note(ref_sounds)
+            if hear_note:
                 ref_sounds = []
-        else:
-            ref_sounds = []
         send_audio = audio
         if ref_sounds:
             send_audio = ([audio] if audio is not None else []) + list(ref_sounds)
@@ -4270,10 +4266,10 @@ class LLMPromptAPINode(io.ComfyNode):
 
         # The user's @ names. Pictures sent, in order: the `image` frames, then the `refs` pictures (the sampled
         # video frames between them are a clip, not pictures). The PICTURES text with the map in the preset's row
-        # goes in as the core's asset_brief; positive / negative are replaced after. A route that hears no refs
-        # sound gets a brief that names none.
+        # goes in as the core's asset_brief; positive / negative are replaced after. The sounds are named on every
+        # route: the writer needs their tags, not the sound itself.
         naming = _naming_prepare(asset_brief, refs, user_prompt, _preset_row(system_prompt, custom_system_prompt),
-                                 n_image + n_refs_pictures, hear=hears, notes=[hear_note])
+                                 n_image + n_refs_pictures, notes=[hear_note])
 
         try:
             positive, negative, log = write_prompt_api(

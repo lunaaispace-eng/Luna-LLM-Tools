@@ -1,6 +1,6 @@
 """Build 2 S7: one real Luna-LLMPromptAPI run on OpenAI with an Asset Loader-like refs bundle (2 pictures, 1 clip of 30 frames
 with a sound, 1 standalone sound, a song, a vocal stem). The real sender is called once; its request is recorded.
-Checks: 2 picture labels then 4 still labels; no audio part; the PICTURES block names no sound; the output has no @ name."""
+Checks: 2 picture labels then 4 still labels; no audio part; the PICTURES block names every sound; the output has no @ name."""
 import contextlib, io, json, os, sys
 from unittest import mock
 
@@ -73,8 +73,8 @@ checks = {
     "labels: 2 pictures then 4 stills": labels[:2] == ["Image 1 (reference, 64x64)", "Image 2 (reference, 64x64)"]
     and [l.split(",")[0] for l in labels[2:]] == ["Video 1"] * 4 and len(labels) == 6,
     "6 images, no audio part": types.count("image_url") == 6 and not any("audio" in str(t) for t in types),
-    "brief names no sound": "<Audio" not in block and "Song:" not in block and "Vocal stem" not in block,
-    "names line: sounds not sent": "@audio2 = not sent" in block,
+    "brief names the sounds": "<Audio 2>" in block and "Song:" in block,
+    "names line: the sound's tag": "@audio2 = <Audio 2>" in block,
     "output has no @ name": "@image" not in positive and "@video" not in positive and "@audio" not in positive,
     "output names the pictures as H3 tags": "<Picture 1>" in positive and "<Picture 2>" in positive,
 }

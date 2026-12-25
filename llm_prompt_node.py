@@ -768,52 +768,8 @@ def _sounds_too_long(sounds: list[tuple[str, dict]], limit: float) -> str:
     for label, a in sounds:
         if _audio_seconds(a) > limit:
             return (f"The refs sounds are not sent: {label.split(' (')[0]} is {_audio_seconds(a):.1f} s, over this "
-                    f"route's {limit:g} s; the brief names no sound.")
+                    f"route's {limit:g} s; the brief still names them.")
     return ""
-
-
-# A brief sentence that is a song or vocal-stem line (the loaders write "Song: ..."; the stem by its job).
-_SOUND_LINE_RE = re.compile(r"^(song|vocals?|vocal stem)\b", re.IGNORECASE)
-_AUDIO_TAG_RE = re.compile(r"<Audio \d+>")
-
-
-def _sentences(text: str) -> list[str]:
-    """A brief's sentences: a sentence ends at ". " (or a period and a line break) or at the end of the text."""
-    return [s for s in re.split(r"(?<=\.)\s+", text.strip()) if s.strip()]
-
-
-def _brief_without_sound(asset_brief, refs, naming) -> tuple[str, str]:
-    """The brief for a route that hears no sound, when `refs` carries one: (text, note).
-
-    The refs brief (no asset_brief wired, or a wired one that is the same text as refs["brief"]) is rebuilt from
-    refs["items"] with luna_naming.inventory(..., hear=False). Any other wired asset_brief loses every sentence that
-    names an <Audio n> or is a song or vocal-stem line; its names line is taken out (the caller writes it again,
-    without sound), and the note says how many sentences were left out (ASCII; "" when none)."""
-    refs = refs if isinstance(refs, dict) else {}
-    wired = str(asset_brief) if asset_brief and str(asset_brief).strip() else ""
-    refs_brief = refs.get("brief") if isinstance(refs.get("brief"), str) else ""
-    items = refs.get("items")
-    if (not wired or wired.strip() == refs_brief.strip()) and isinstance(items, dict):
-        return luna_naming.inventory(items, naming, "minimax", hear=False), ""
-    text = luna_naming.drop_names_line(wired or refs_brief)
-    dropped = 0
-    items = items if isinstance(items, dict) else {}
-    for key in ("song", "vocals"):
-        line = items.get(key)
-        if isinstance(line, str) and line.strip() and line.strip() in text:
-            dropped += len(_sentences(line))
-            text = text.replace(line.strip(), " ")
-    kept = []
-    for s in _sentences(text):
-        if _AUDIO_TAG_RE.search(s) or _SOUND_LINE_RE.match(s.strip()):
-            dropped += 1
-        else:
-            kept.append(s)
-    if not dropped:
-        return text.strip(), ""
-    note = (f"{dropped} sentence(s) of the {'asset_brief' if wired else 'refs brief'} left out: they name a "
-            f"sound, and this route sends the model no sound.")
-    return " ".join(kept), note
 
 
 def _pictures_log(counts: list[tuple[str, int]]) -> str:
@@ -835,33 +791,26 @@ def _preset_row(system_prompt, custom_system_prompt) -> str | None:
     return load_preset_rows().get(_canonical_preset_title(system_prompt))
 
 
-def _naming_prepare(asset_brief, refs, user_prompt, preset_row, n_pictures: int, hear: bool = True,
+def _naming_prepare(asset_brief, refs, user_prompt, preset_row, n_pictures: int,
                     notes: list[str] | None = None) -> dict:
     """What a writer shows its model about the @ names, and what it replaces with afterwards.
 
     PICTURES text = _refs_brief(asset_brief, refs). Naming = the names line in that text, else refs["naming"]
     (luna_naming.pick); with neither and an @ token in the request, one made for the n_pictures the writer sends,
     numbered in the order it sends them. Row = the preset's row, else the naming's, else cloud.
-    hear: False when the route sends the model no refs sound. Then, if `refs` carries a sound, the text is
-    _brief_without_sound and the naming luna_naming.without_sound of it, so the brief names no sound; else the
-    text is today's. notes: lines for the log (the caller's, plus the left-out note).
+    Every refs sound keeps its name and tag, also for a writer that hears none: the prompt is for a model that has it.
+    notes: lines for the log.
     Returns {"brief": the PICTURES text for the core (None = pass asset_brief on unchanged), "naming", "row",
     "mismatch": the preset/loader row warning or "", "warnings": the request's @ names with no item,
-    "notes": log lines, "rebuilt": True when the text was rebuilt for a route without sound}."""
+    "notes": log lines}."""
     text = _refs_brief(asset_brief, refs)
     naming = luna_naming.pick(text, refs)
     notes = [n for n in (notes or []) if n]
-    rebuilt = not hear and bool(_refs_sounds(refs))
-    if rebuilt:
-        text, note = _brief_without_sound(asset_brief, refs, naming)
-        naming = luna_naming.without_sound(naming)
-        if note:
-            notes.append(note)
     if naming is None and luna_naming.replace(user_prompt or "")[1]:
         naming = luna_naming.make(preset_row or "cloud", ["ref"] * max(int(n_pictures), 0))
     row = preset_row or (naming or {}).get("row") or "cloud"
-    state = {"brief": text if rebuilt else None, "naming": naming, "row": row, "warnings": [], "notes": notes,
-             "rebuilt": rebuilt, "mismatch": luna_naming.mismatch(preset_row, (naming or {}).get("row"))}
+    state = {"brief": None, "naming": naming, "row": row, "warnings": [], "notes": notes,
+             "mismatch": luna_naming.mismatch(preset_row, (naming or {}).get("row"))}
     if naming is not None:
         state["brief"] = luna_naming.put_names_line(text, naming, row)
         # The request is sent as typed; its @ names are only checked, so one with no item warns even when the
@@ -913,30 +862,29 @@ def _gguf_takes_audio(model_name, load_mmproj="auto") -> bool:
     return bool(pick_adapter(model_path.name.lower(), _read_gguf_arch(model_path)).supports_audio)
 
 
-def _gguf_refs_hearing(model_name, load_mmproj, refs, audio=None) -> tuple[list[tuple[str, dict]], bool, str]:
-    """(the refs sounds to send as (label, encoded audio_url content), hears, note) for Luna-LLMPrompt.
+def _gguf_refs_hearing(model_name, load_mmproj, refs, audio=None) -> tuple[list[tuple[str, dict]], str]:
+    """(the refs sounds to send as (label, encoded audio_url content), note) for Luna-LLMPrompt.
 
     The sounds go only when the route takes sound, each fits the encoder's MAX_AUDIO_DURATION_SECONDS and each
-    encodes (_audio_to_content); else none goes, the route counts as not hearing, and the note (ASCII) says why
-    when a sound was too long or failed to encode. They are encoded here, before the brief is written, so the
-    brief and the naming never claim a sound that was not sent. Without refs sounds: ([], True, "")."""
+    encodes (_audio_to_content); else none goes, and the note (ASCII) says why when a sound was too long or
+    failed to encode. The brief names the sounds either way. Without refs sounds: ([], "")."""
     sounds = _refs_sounds(refs, audio)
     if not _refs_sounds(refs):
-        return [], True, ""
+        return [], ""
     if not _gguf_takes_audio(model_name, load_mmproj):
-        return [], False, ""
+        return [], ""
     long_note = _sounds_too_long(sounds, MAX_AUDIO_DURATION_SECONDS)
     if long_note:
-        return [], False, long_note
+        return [], long_note
     parts = []
     for label, a in sounds:
         try:
             parts.append((label, _audio_to_content(a)))
         except Exception as e:
             reason = str(e).encode("ascii", "replace").decode("ascii")
-            return [], False, (f"The refs sounds are not sent: {label.split(' (')[0]} could not be encoded "
-                               f"({type(e).__name__}: {reason}); the brief names no sound.")
-    return parts, True, ""
+            return [], (f"The refs sounds are not sent: {label.split(' (')[0]} could not be encoded "
+                        f"({type(e).__name__}: {reason}); the brief still names them.")
+    return parts, ""
 
 
 def _pick_device(device_choice: str) -> str:
@@ -2971,9 +2919,9 @@ class LLMPromptNode(io.ComfyNode):
                             "video media as 'Image N (role, WxH)' then the picture, each at its own size; vision_mp "
                             "is the only shrink. Each clip goes as 4 stills, first and last included, each after "
                             "'Video K, frame F of N (WxH)'. Its sounds (clip sounds, sounds, song, vocal stem) go "
-                            "only to a model that takes sound (Gemma 4 with its projector); for any other the brief "
-                            "names no sound. Without a wired asset_brief, the brief in refs becomes the PICTURES "
-                            "block."),
+                            "only to a model that takes sound (Gemma 4 with its projector); every other model still "
+                            "gets their names, so @audioN becomes its tag. Without a wired asset_brief, the brief in "
+                            "refs becomes the PICTURES block."),
                 # Added last (Build 2): a socket-only input, so saved widget positions are unchanged.
                 io.Float.Input("fps", optional=True, force_input=True,
                                tooltip="The frame rate of the frames on `video`, so its length in seconds is right "
@@ -2992,23 +2940,18 @@ class LLMPromptNode(io.ComfyNode):
         call_kwargs = _filter_kwargs_for_callable(_LLMRunner.generate, kwargs)
         # The user's @ names: the PICTURES block shows the model the map in its preset's row (passed as the
         # asset_brief generate() already takes; it wins inside _refs_brief), and the outputs are replaced after.
-        # When this model takes no sound, a brief of a `refs` with sounds names none (generate() sends the refs
-        # sounds on the same answer, _gguf_refs_hearing).
         refs = call_kwargs.get("refs")
-        # Encoded once, here: the brief is written for this result and generate() sends exactly these parts.
-        encoded_sounds, hears, hear_note = _gguf_refs_hearing(
+        # Encoded once, here: generate() sends exactly these parts.
+        encoded_sounds, hear_note = _gguf_refs_hearing(
             call_kwargs.get("model_name"), call_kwargs.get("load_mmproj", "auto"), refs, call_kwargs.get("audio"))
         call_kwargs["refs_sounds"] = encoded_sounds
         naming = _naming_prepare(
             call_kwargs.get("asset_brief"), refs, call_kwargs.get("user_prompt"),
             _preset_row(call_kwargs.get("system_prompt"), call_kwargs.get("custom_system_prompt")),
             _gguf_pictures_sent(call_kwargs.get("image"), call_kwargs.get("reference_image"), refs),
-            hear=hears, notes=[hear_note])
+            notes=[hear_note])
         if naming["brief"] is not None:
             call_kwargs["asset_brief"] = naming["brief"]
-        if naming["rebuilt"] and isinstance(refs, dict):
-            # An empty rebuilt brief must not fall back to the refs brief, which names the sounds.
-            call_kwargs["refs"] = dict(refs, brief=naming["brief"])
         with _RUNNER_LOCK:
             try:
                 positive, negative, log = _RUNNER.generate(**call_kwargs)
