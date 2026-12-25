@@ -4,12 +4,11 @@
 // face widget appended LAST and never serialized, native widgets kept as the stored
 // source of truth so saved workflows stay compatible).
 //
-// Features:
-//   - Instant inline HTML5 audio audition (▶ Full / ▶ 5s / ▶ Last Take) via guarded
-//     /luna_voice/audio and /luna_voice/preview routes — works even while ComfyUI is rendering.
-//   - Live Voice Library refresh across all voice nodes on the canvas when a new voice is saved.
-//   - Mode-aware widget visibility (Use Saved vs Create & Save; 1 Character vs 2 Characters).
-//   - Live MiniMax H3 15s combined ref_audio budget badge and wired-card status indicators.
+// Sizing contract (matches llm_prompt_api_face.js):
+//   - .lvc-root is position:relative with dynamic minHeight; .lvc-in holds the content.
+//   - addDOMWidget receives getMinHeight: faceH, plus w.computeSize and w.computeLayoutSize
+//     return the exact measured DOM height so LiteGraph and Nodes 2.0 never clip or overflow.
+//   - fitFace() re-measures after every render, mode switch, resize, and async library fetch.
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
@@ -17,15 +16,23 @@ import { LUNA } from "./luna_theme.mjs";
 
 const LIB_NODE = "Luna-VoiceLibrary";
 const DLG_NODE = "Luna-VoiceDialogue";
+const FACE = "luna_voice_face";
 const NONE = "(none)";
+const MIN_W_LIB = 390;
+const MIN_W_DLG = 410;
+const MIN_FACE_H = 64;
 
-const LIB_USE_ONLY = new Set(["voice_1", "voice_2", "ref_length"]);
-const LIB_CREATE_ONLY = new Set([
-    "create_character", "create_project", "create_tags", "create_voice",
-    "create_direction", "create_common_direction", "create_sample_text",
-    "save_to_library", "overwrite_existing", "provider", "model",
+const LIB_USE_PRIMARY = new Set(["voice_1", "voice_2", "ref_length"]);
+const LIB_CREATE_PRIMARY = new Set([
+    "create_character", "create_project", "create_voice",
+    "create_direction", "create_sample_text", "save_to_library",
 ]);
-const DLG_TWO_ONLY = new Set(["voice_2_select"]);
+const LIB_SETTINGS = new Set([
+    "create_tags", "create_common_direction", "overwrite_existing",
+    "provider", "model", "library_folder",
+]);
+
+const DLG_SETTINGS = new Set(["provider", "model", "save_take", "take_name", "library_folder"]);
 const DLG_STITCH_ONLY = new Set(["pause_ms", "voice_1_gain_db", "voice_2_gain_db"]);
 
 const cacheByFolder = new Map();   // folder -> { library_dir, voices: [...] }
@@ -87,22 +94,26 @@ function injectCSS() {
     const s = document.createElement("style");
     s.id = "luna-voice-css";
     s.textContent = `
-.lvc-root{width:100%;font-family:Inter,"Segoe UI",system-ui,sans-serif;color:${LUNA.text};font-size:11.5px;box-sizing:border-box;padding:6px 4px 4px;display:flex;flex-direction:column;gap:6px}
+.lvc-root{position:relative;width:100%;height:100%;min-height:${MIN_FACE_H}px;font-family:Inter,"Segoe UI",system-ui,sans-serif;color:${LUNA.text};font-size:11.5px;box-sizing:border-box}
+.lvc-in{position:absolute;inset:0;display:flex;flex-direction:column;gap:6px;padding:6px 4px 8px;box-sizing:border-box}
+.lvc-in>*{flex-shrink:0}
 .lvc-bar{display:flex;gap:4px;align-items:center}
 .lvc-pills{display:flex;gap:4px;flex:1;min-width:0}
 .lvc-pill{flex:1;text-align:center;padding:4px 6px;border:1px solid ${LUNA.border};border-radius:6px;background:${LUNA.bg};color:${LUNA.muted};cursor:pointer;font-size:11px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
 .lvc-pill:hover{border-color:${LUNA.muted};color:${LUNA.text}}
 .lvc-pill.on{border-color:${LUNA.accent};background:${LUNA.accentSoft};color:${LUNA.accent}}
-.lvc-icon{width:24px;height:24px;flex:none;border-radius:6px;border:1px solid ${LUNA.border};background:${LUNA.bg};color:${LUNA.muted};cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;padding:0}
+.lvc-icon{width:24px;height:24px;flex:none;border-radius:6px;border:1px solid ${LUNA.border};background:${LUNA.bg};color:${LUNA.muted};cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;padding:0;user-select:none}
 .lvc-icon:hover{border-color:${LUNA.accent};color:${LUNA.accent}}
+.lvc-icon.on{border-color:${LUNA.accent};background:${LUNA.accentSoft};color:${LUNA.accent}}
 .lvc-card{background:${LUNA.bg};border:1px solid ${LUNA.border};border-radius:${LUNA.radius}px;padding:7px 8px;display:flex;flex-direction:column;gap:4px}
-.lvc-card.empty{opacity:.6;border-style:dashed}
+.lvc-card.empty{opacity:.65;border-style:dashed}
 .lvc-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .lvc-slot{font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;background:${LUNA.accent}24;color:${LUNA.accent}}
 .lvc-name{font-weight:600;color:${LUNA.text};font-size:12px}
 .lvc-tag{font-size:10px;padding:1px 5px;border-radius:4px;background:${LUNA.panel};border:1px solid ${LUNA.border};color:${LUNA.muted}}
 .lvc-tag.voice{color:#9cc0e8;border-color:#5a8bc444}
 .lvc-tag.wired{color:${LUNA.accent};border-color:${LUNA.accent}55;background:${LUNA.accentSoft}}
+.lvc-tag.save{color:#9fd09f;border-color:${LUNA.input}55;background:${LUNA.input}18}
 .lvc-desc{font-size:10.5px;color:${LUNA.muted};line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .lvc-playrow{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:2px}
 .lvc-play{padding:2px 8px;border-radius:5px;border:1px solid ${LUNA.border};background:${LUNA.panel};color:${LUNA.text};cursor:pointer;font-size:10.5px}
@@ -164,6 +175,40 @@ function setWidgetValue(node, name, value) {
     notifyGraphChanged();
 }
 
+function fitFace(node, { shrink = false } = {}) {
+    const root = node._lvcRoot;
+    const inner = node._lvcInner;
+    if (!root || !inner || node.flags?.collapsed) return;
+    const last = inner.lastElementChild;
+    if (!last || !last.offsetHeight) return;
+    const pad = parseFloat(getComputedStyle(inner).paddingBottom) || 8;
+    const need = Math.max(MIN_FACE_H, Math.ceil(last.offsetTop + last.offsetHeight + pad + 6));
+    const changed = need !== node._lvcNeed;
+    if (changed) {
+        node._lvcNeed = need;
+        root.style.minHeight = `${need}px`;
+    }
+    if (!isVue()) {
+        const minW = node.type === LIB_NODE ? MIN_W_LIB : MIN_W_DLG;
+        const want = node.computeSize()[1] + 6;
+        const w = Math.max(node.size[0], minW);
+        const h = shrink ? want : Math.max(node.size[1], want);
+        if (w !== node.size[0] || h !== node.size[1] || changed) {
+            node.setSize([w, h]);
+            node.setDirtyCanvas?.(true, true);
+        }
+    } else if (changed) {
+        node.setDirtyCanvas?.(true, true);
+    }
+}
+
+function scheduleFit(node, opts = {}) {
+    requestAnimationFrame(() => {
+        fitFace(node, opts);
+        requestAnimationFrame(() => fitFace(node, opts));
+    });
+}
+
 async function fetchLibrary(folder = "", force = false) {
     const key = String(folder || "").trim();
     if (!force && cacheByFolder.has(key)) return cacheByFolder.get(key);
@@ -187,7 +232,6 @@ function syncComboOptions(node, widgetNames, voices) {
         if (!w || !w.options) continue;
         w.options.values = labels;
         if (w.value && !labels.includes(w.value)) {
-            // Keep unknown saved label visible rather than wiping a user's workflow silently.
             w.options.values = [w.value, ...labels];
         }
     }
@@ -212,24 +256,54 @@ function stopDomEvents(root) {
     for (const ev of ["keydown", "keyup", "keypress"]) {
         root.addEventListener(ev, (e) => e.stopPropagation());
     }
+    root.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button, .lvc-pill, .lvc-icon")) e.stopPropagation();
+    });
+}
+
+function wiredSource(node, inputName) {
+    const inp = (node.inputs || []).find((i) => i.name === inputName);
+    if (!inp || inp.link == null) return null;
+    const g = node.graph || app.graph;
+    const link = g?.getLink?.(inp.link) ?? g?.links?.[inp.link] ?? g?._links?.get?.(inp.link);
+    if (!link) return { wired: true, label: "" };
+    const src = g?.getNodeById?.(link.origin_id);
+    if (!src || src.type !== LIB_NODE) return { wired: true, label: "" };
+    const mode = String(widgetOf(src, "mode")?.value || "Use Saved Voice");
+    if (mode === "Create & Save Voice" && link.origin_slot === 0) {
+        const ch = String(widgetOf(src, "create_character")?.value || "").trim();
+        const v = String(widgetOf(src, "create_voice")?.value || "").trim();
+        return { wired: true, label: "", character: ch || "New voice", voice: v };
+    }
+    const selWidget = link.origin_slot === 1 ? "voice_2" : "voice_1";
+    const sel = String(widgetOf(src, selWidget)?.value || "");
+    const folder = String(widgetOf(src, "library_folder")?.value || "").trim();
+    return { wired: true, label: sel, folder };
 }
 
 /* ----------------------------------------------------- Luna-VoiceLibrary */
 
-function applyLibraryVisibility(node) {
+function applyLibraryVisibility(node, { shrink = false } = {}) {
     const mode = String(widgetOf(node, "mode")?.value || "Use Saved Voice");
     const isCreate = mode === "Create & Save Voice";
+    const showSettings = !!node.properties?.lunaVoiceSettings;
+    const foldedByChevron = !!node.properties?.lunaSettingsCollapsed;
     for (const w of node.widgets || []) {
-        if (w.name === "luna_voice_face") continue;
+        if (w.name === FACE) continue;
+        if (foldedByChevron) continue;
         if (w.name === "mode") { hideWidget(w); continue; }
-        if (LIB_USE_ONLY.has(w.name)) (isCreate ? hideWidget(w) : showWidget(w));
-        else if (LIB_CREATE_ONLY.has(w.name)) (isCreate ? showWidget(w) : hideWidget(w));
+        if (LIB_USE_PRIMARY.has(w.name)) {
+            (isCreate ? hideWidget(w) : showWidget(w));
+        } else if (LIB_CREATE_PRIMARY.has(w.name)) {
+            (isCreate ? showWidget(w) : hideWidget(w));
+        } else if (LIB_SETTINGS.has(w.name)) {
+            const relevant = isCreate || w.name === "library_folder";
+            ((showSettings && relevant) ? showWidget(w) : hideWidget(w));
+        }
     }
     guardHiddenSockets(node);
     notifyVue(node);
-    const sz = node.computeSize();
-    node.setSize([Math.max(node.size[0], 380), Math.max(sz[1], 240)]);
-    node.setDirtyCanvas(true, true);
+    scheduleFit(node, { shrink });
 }
 
 function renderVoiceCardHTML(slotLabel, card, folder, preferKind, extraTag = "") {
@@ -258,9 +332,9 @@ function renderVoiceCardHTML(slotLabel, card, folder, preferKind, extraTag = "")
         `${dir}<div class="lvc-playrow">${playBtns.join("")}</div></div>`;
 }
 
-async function renderLibraryFace(node, { forceFetch = false } = {}) {
-    const root = node._lvcRoot;
-    if (!root) return;
+async function renderLibraryFace(node, { forceFetch = false, shrink = false } = {}) {
+    const inner = node._lvcInner;
+    if (!inner) return;
     const folder = String(widgetOf(node, "library_folder")?.value || "").trim();
     const data = await fetchLibrary(folder, forceFetch);
     const voices = data.voices || [];
@@ -268,6 +342,7 @@ async function renderLibraryFace(node, { forceFetch = false } = {}) {
 
     const mode = String(widgetOf(node, "mode")?.value || "Use Saved Voice");
     const isCreate = mode === "Create & Save Voice";
+    const showSettings = !!node.properties?.lunaVoiceSettings;
     const refLen = String(widgetOf(node, "ref_length")?.value || "auto (full solo / 5s duo)");
     const c1 = findVoice(voices, widgetOf(node, "voice_1")?.value);
     const c2 = findVoice(voices, widgetOf(node, "voice_2")?.value);
@@ -291,9 +366,11 @@ async function renderLibraryFace(node, { forceFetch = false } = {}) {
     } else {
         const saving = !!widgetOf(node, "save_to_library")?.value;
         const voice = String(widgetOf(node, "create_voice")?.value || "Gacrux");
+        const prov = String(widgetOf(node, "provider")?.value || "Gemini (Vertex)");
+        const mdl = String(widgetOf(node, "model")?.value || "gemini-3.8-flash-tts");
         bodyHTML += `<div class="lvc-budget ${saving ? "ok" : ""}">` +
-            `<span>Prebuilt: <b>${esc(voice)}</b> · No remixing</span><span class="sp"></span>` +
-            `<span>${saving ? "Will save to library" : "Audition only ($0 write)"}</span></div>`;
+            `<span><b>${esc(voice)}</b> · ${esc(prov)} · ${esc(mdl)}</span><span class="sp"></span>` +
+            `<span>${saving ? "Will save" : "Audition only"}</span></div>`;
         const run = lastRun.get(node);
         if (run?.preview_full) {
             const fDur = run.full_s != null ? `${Number(run.full_s).toFixed(1)}s` : "";
@@ -308,56 +385,74 @@ async function renderLibraryFace(node, { forceFetch = false } = {}) {
         }
     }
 
-    root.innerHTML =
+    inner.innerHTML =
         `<div class="lvc-bar">` +
         `<div class="lvc-pills">` +
         `<div class="lvc-pill ${!isCreate ? "on" : ""}" data-mode="Use Saved Voice">Use Saved ($0)</div>` +
         `<div class="lvc-pill ${isCreate ? "on" : ""}" data-mode="Create & Save Voice">Create &amp; Save</div>` +
         `</div>` +
+        `<button class="lvc-icon ${showSettings ? "on" : ""}" data-act="settings" title="Toggle extra settings (provider, model, library folder)">⚙</button>` +
         `<button class="lvc-icon" data-act="refresh" title="Refresh Voice Library from disk">↻</button>` +
         `</div>${bodyHTML}`;
 
-    root.querySelectorAll(".lvc-pill[data-mode]").forEach((el) => {
+    inner.querySelectorAll(".lvc-pill[data-mode]").forEach((el) => {
         el.onclick = () => {
             setWidgetValue(node, "mode", el.dataset.mode);
-            applyLibraryVisibility(node);
-            renderLibraryFace(node);
+            applyLibraryVisibility(node, { shrink: true });
+            renderLibraryFace(node, { shrink: true });
         };
     });
-    const refBtn = root.querySelector('[data-act="refresh"]');
+    const setBtn = inner.querySelector('[data-act="settings"]');
+    if (setBtn) {
+        setBtn.onclick = () => {
+            node.properties = node.properties || {};
+            node.properties.lunaVoiceSettings = !node.properties.lunaVoiceSettings;
+            applyLibraryVisibility(node, { shrink: true });
+            renderLibraryFace(node, { shrink: true });
+        };
+    }
+    const refBtn = inner.querySelector('[data-act="refresh"]');
     if (refBtn) refBtn.onclick = () => refreshAllVoiceNodes(true);
-    root.querySelectorAll(".lvc-play[data-url]").forEach((btn) => {
+    inner.querySelectorAll(".lvc-play[data-url]").forEach((btn) => {
         btn.onclick = () => togglePlay(btn.dataset.url, btn, btn.dataset.lbl || "▶");
     });
+
+    scheduleFit(node, { shrink });
 }
 
 /* ----------------------------------------------------- Luna-VoiceDialogue */
 
-function applyDialogueVisibility(node) {
+function applyDialogueVisibility(node, { shrink = false } = {}) {
     const mode = String(widgetOf(node, "mode")?.value || "1 Character");
     const isTwo = mode !== "1 Character";
     const isStitch = mode === "2 Characters (Per-Line Stitch)";
+    const showSettings = !!node.properties?.lunaVoiceSettings;
+    const foldedByChevron = !!node.properties?.lunaSettingsCollapsed;
+    const w1Wired = !!wiredSource(node, "voice_1");
+    const w2Wired = !!wiredSource(node, "voice_2");
+
     for (const w of node.widgets || []) {
-        if (w.name === "luna_voice_face") continue;
+        if (w.name === FACE) continue;
+        if (foldedByChevron) continue;
         if (w.name === "mode") { hideWidget(w); continue; }
-        if (DLG_TWO_ONLY.has(w.name)) (isTwo ? showWidget(w) : hideWidget(w));
-        else if (DLG_STITCH_ONLY.has(w.name)) (isStitch ? showWidget(w) : hideWidget(w));
+        if (w.name === "voice_1_select") {
+            (w1Wired ? hideWidget(w) : showWidget(w));
+        } else if (w.name === "voice_2_select") {
+            ((isTwo && !w2Wired) ? showWidget(w) : hideWidget(w));
+        } else if (DLG_STITCH_ONLY.has(w.name)) {
+            (isStitch ? showWidget(w) : hideWidget(w));
+        } else if (DLG_SETTINGS.has(w.name)) {
+            (showSettings ? showWidget(w) : hideWidget(w));
+        }
     }
     guardHiddenSockets(node);
     notifyVue(node);
-    const sz = node.computeSize();
-    node.setSize([Math.max(node.size[0], 400), Math.max(sz[1], 250)]);
-    node.setDirtyCanvas(true, true);
+    scheduleFit(node, { shrink });
 }
 
-function wiredInput(node, name) {
-    const inp = (node.inputs || []).find((i) => i.name === name);
-    return !!(inp && inp.link != null);
-}
-
-async function renderDialogueFace(node, { forceFetch = false } = {}) {
-    const root = node._lvcRoot;
-    if (!root) return;
+async function renderDialogueFace(node, { forceFetch = false, shrink = false } = {}) {
+    const inner = node._lvcInner;
+    if (!inner) return;
     const folder = String(widgetOf(node, "library_folder")?.value || "").trim();
     const data = await fetchLibrary(folder, forceFetch);
     const voices = data.voices || [];
@@ -365,28 +460,49 @@ async function renderDialogueFace(node, { forceFetch = false } = {}) {
 
     const mode = String(widgetOf(node, "mode")?.value || "1 Character");
     const isTwo = mode !== "1 Character";
-    const w1 = wiredInput(node, "voice_1");
-    const w2 = wiredInput(node, "voice_2");
-    const c1 = findVoice(voices, widgetOf(node, "voice_1_select")?.value);
-    const c2 = findVoice(voices, widgetOf(node, "voice_2_select")?.value);
+    const showSettings = !!node.properties?.lunaVoiceSettings;
+    const w1 = wiredSource(node, "voice_1");
+    const w2 = wiredSource(node, "voice_2");
+
+    const cardFor = async (wiredInfo, selectName) => {
+        if (wiredInfo) {
+            if (wiredInfo.label) {
+                const srcData = wiredInfo.folder !== folder ? await fetchLibrary(wiredInfo.folder || "", false) : data;
+                const found = findVoice(srcData.voices || [], wiredInfo.label);
+                if (found) return { card: found, folder: wiredInfo.folder || "", wired: true };
+            }
+            if (wiredInfo.character) {
+                return { card: { character: wiredInfo.character, voice: wiredInfo.voice, project: "New", has_full: false, has_5s: false }, folder: "", wired: true };
+            }
+            return { card: null, folder: "", wired: true };
+        }
+        return { card: findVoice(voices, widgetOf(node, selectName)?.value), folder, wired: false };
+    };
+
+    const s1 = await cardFor(w1, "voice_1_select");
+    const s2 = isTwo ? await cardFor(w2, "voice_2_select") : null;
 
     let bodyHTML = "";
-    if (w1) {
+    if (s1.wired && !s1.card) {
         bodyHTML += `<div class="lvc-card"><div class="lvc-head"><span class="lvc-slot">S1</span>` +
-            `<span class="lvc-name">From Luna-VoiceLibrary</span><span class="lvc-tag wired">wired</span></div></div>`;
+            `<span class="lvc-name">Wired voice card</span><span class="lvc-tag wired">wired</span></div></div>`;
     } else {
-        bodyHTML += renderVoiceCardHTML("S1", c1, folder, "");
-    }
-    if (isTwo) {
-        if (w2) {
-            bodyHTML += `<div class="lvc-card"><div class="lvc-head"><span class="lvc-slot">S2</span>` +
-                `<span class="lvc-name">From Luna-VoiceLibrary</span><span class="lvc-tag wired">wired</span></div></div>`;
-        } else {
-            bodyHTML += renderVoiceCardHTML("S2", c2, folder, "");
-        }
-        bodyHTML += `<div class="lvc-hint"><b>2-Char Script:</b> Prefix each turn with <b>S1:</b> / <b>S2:</b> (or character names). Optional <b>[acting note]</b> before spoken words goes to style, never spoken aloud.</div>`;
+        bodyHTML += renderVoiceCardHTML("S1", s1.card, s1.folder, "", s1.wired ? "wired" : "");
     }
 
+    if (isTwo && s2) {
+        if (s2.wired && !s2.card) {
+            bodyHTML += `<div class="lvc-card"><div class="lvc-head"><span class="lvc-slot">S2</span>` +
+                `<span class="lvc-name">Wired voice card</span><span class="lvc-tag wired">wired</span></div></div>`;
+        } else {
+            bodyHTML += renderVoiceCardHTML("S2", s2.card, s2.folder, "", s2.wired ? "wired" : "");
+        }
+        bodyHTML += `<div class="lvc-hint"><b>Script:</b> Start each turn with <b>S1:</b> / <b>S2:</b> or character names. Optional <b>[acting note]</b> sets style without being spoken.</div>`;
+    }
+
+    const prov = String(widgetOf(node, "provider")?.value || "Gemini (Vertex)");
+    const mdl = String(widgetOf(node, "model")?.value || "gemini-3.8-flash-tts");
+    const saving = !!widgetOf(node, "save_take")?.value;
     const run = lastRun.get(node);
     if (run?.preview_take) {
         const dur = run.duration_s != null ? `${Number(run.duration_s).toFixed(2)}s` : "";
@@ -395,30 +511,47 @@ async function renderDialogueFace(node, { forceFetch = false } = {}) {
             `<span class="sp"></span>` +
             `<button class="lvc-play" data-url="${esc(previewUrl(run.preview_take))}" data-lbl="▶ Play Take">▶ Play Take</button>` +
             `</div>`;
+    } else {
+        bodyHTML += `<div class="lvc-budget">` +
+            `<span>${esc(prov)} · ${esc(mdl)}</span><span class="sp"></span>` +
+            (saving ? `<span class="lvc-tag save">Save ON</span>` : `<span>Preview only</span>`) +
+            `</div>`;
     }
 
-    root.innerHTML =
+    inner.innerHTML =
         `<div class="lvc-bar">` +
         `<div class="lvc-pills">` +
         `<div class="lvc-pill ${mode === "1 Character" ? "on" : ""}" data-mode="1 Character">1 Char</div>` +
         `<div class="lvc-pill ${mode === "2 Characters (Per-Line Stitch)" ? "on" : ""}" data-mode="2 Characters (Per-Line Stitch)">2 Chars · Stitch</div>` +
         `<div class="lvc-pill ${mode === "2 Characters (Native Multi-Speaker)" ? "on" : ""}" data-mode="2 Characters (Native Multi-Speaker)">2 Chars · Multi</div>` +
         `</div>` +
+        `<button class="lvc-icon ${showSettings ? "on" : ""}" data-act="settings" title="Toggle settings (provider, model, save take, library folder)">⚙</button>` +
         `<button class="lvc-icon" data-act="refresh" title="Refresh Voice Library from disk">↻</button>` +
         `</div>${bodyHTML}`;
 
-    root.querySelectorAll(".lvc-pill[data-mode]").forEach((el) => {
+    inner.querySelectorAll(".lvc-pill[data-mode]").forEach((el) => {
         el.onclick = () => {
             setWidgetValue(node, "mode", el.dataset.mode);
-            applyDialogueVisibility(node);
-            renderDialogueFace(node);
+            applyDialogueVisibility(node, { shrink: true });
+            renderDialogueFace(node, { shrink: true });
         };
     });
-    const refBtn = root.querySelector('[data-act="refresh"]');
+    const setBtn = inner.querySelector('[data-act="settings"]');
+    if (setBtn) {
+        setBtn.onclick = () => {
+            node.properties = node.properties || {};
+            node.properties.lunaVoiceSettings = !node.properties.lunaVoiceSettings;
+            applyDialogueVisibility(node, { shrink: true });
+            renderDialogueFace(node, { shrink: true });
+        };
+    }
+    const refBtn = inner.querySelector('[data-act="refresh"]');
     if (refBtn) refBtn.onclick = () => refreshAllVoiceNodes(true);
-    root.querySelectorAll(".lvc-play[data-url]").forEach((btn) => {
+    inner.querySelectorAll(".lvc-play[data-url]").forEach((btn) => {
         btn.onclick = () => togglePlay(btn.dataset.url, btn, btn.dataset.lbl || "▶");
     });
+
+    scheduleFit(node, { shrink });
 }
 
 function refreshAllVoiceNodes(forceFetch = false) {
@@ -431,20 +564,48 @@ function refreshAllVoiceNodes(forceFetch = false) {
 function attachFace(node, kind) {
     if (node._lvcRoot) return;
     injectCSS();
+
     const root = document.createElement("div");
     root.className = "lvc-root";
+    const inner = document.createElement("div");
+    inner.className = "lvc-in";
+    root.appendChild(inner);
     stopDomEvents(root);
-    node._lvcRoot = root;
 
-    const w = node.addDOMWidget("luna_voice_face", "custom", root, {
+    node._lvcRoot = root;
+    node._lvcInner = inner;
+    node._lvcNeed = MIN_FACE_H;
+
+    const faceH = () => node._lvcNeed || MIN_FACE_H;
+    const w = node.addDOMWidget(FACE, FACE, root, {
         serialize: false,
         hideOnZoom: false,
+        getMinHeight: faceH,
     });
+    w.serialize = false;
     w.serializeValue = () => undefined;
+    w.computeSize = (width) => [width, faceH()];
+    w.computeLayoutSize = () => ({ minHeight: faceH(), minWidth: 1 });
+    try {
+        Object.defineProperty(w.options, "canvasOnly", {
+            configurable: true, enumerable: true, get: () => !window.LiteGraph?.vueNodesMode,
+        });
+    } catch { w.options.canvasOnly = !isVue(); }
+
+    if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => fitFace(node));
+        ro.observe(inner);
+        node._lvcRO = ro;
+        const onRem = node.onRemoved;
+        node.onRemoved = function () {
+            try { this._lvcRO?.disconnect(); } catch { /* ignore */ }
+            return onRem?.apply(this, arguments);
+        };
+    }
 
     const watchNames = kind === "library"
-        ? ["mode", "voice_1", "voice_2", "ref_length", "create_voice", "save_to_library", "library_folder"]
-        : ["mode", "voice_1_select", "voice_2_select", "library_folder"];
+        ? ["mode", "voice_1", "voice_2", "ref_length", "create_voice", "save_to_library", "provider", "model", "library_folder"]
+        : ["mode", "voice_1_select", "voice_2_select", "provider", "model", "save_take", "library_folder"];
 
     for (const name of watchNames) {
         const target = widgetOf(node, name);
@@ -453,22 +614,26 @@ function attachFace(node, kind) {
         target.callback = function () {
             const r = orig?.apply(this, arguments);
             if (kind === "library") {
-                if (name === "mode") applyLibraryVisibility(node);
-                renderLibraryFace(node, { forceFetch: name === "library_folder" });
+                if (name === "mode") applyLibraryVisibility(node, { shrink: true });
+                renderLibraryFace(node, { forceFetch: name === "library_folder", shrink: name === "voice_2" || name === "mode" });
+                // Any Luna-VoiceDialogue wired to this library node updates its S1/S2 preview immediately.
+                for (const other of app.graph?._nodes || []) {
+                    if (other.type === DLG_NODE) renderDialogueFace(other);
+                }
             } else {
-                if (name === "mode") applyDialogueVisibility(node);
-                renderDialogueFace(node, { forceFetch: name === "library_folder" });
+                if (name === "mode") applyDialogueVisibility(node, { shrink: true });
+                renderDialogueFace(node, { forceFetch: name === "library_folder", shrink: name === "mode" });
             }
             return r;
         };
     }
 
     if (kind === "library") {
-        applyLibraryVisibility(node);
-        renderLibraryFace(node);
+        applyLibraryVisibility(node, { shrink: true });
+        renderLibraryFace(node, { shrink: true });
     } else {
-        applyDialogueVisibility(node);
-        renderDialogueFace(node);
+        applyDialogueVisibility(node, { shrink: true });
+        renderDialogueFace(node, { shrink: true });
     }
 }
 
@@ -501,12 +666,19 @@ app.registerExtension({
             const r = onConfigure?.apply(this, arguments);
             attachFace(this, kind);
             if (kind === "library") {
-                applyLibraryVisibility(this);
-                renderLibraryFace(this);
+                applyLibraryVisibility(this, { shrink: false });
+                renderLibraryFace(this, { shrink: false });
             } else {
-                applyDialogueVisibility(this);
-                renderDialogueFace(this);
+                applyDialogueVisibility(this, { shrink: false });
+                renderDialogueFace(this, { shrink: false });
             }
+            return r;
+        };
+
+        const onResize = nodeType.prototype.onResize;
+        nodeType.prototype.onResize = function () {
+            const r = onResize?.apply(this, arguments);
+            scheduleFit(this);
             return r;
         };
 
@@ -514,7 +686,8 @@ app.registerExtension({
             const onConn = nodeType.prototype.onConnectionsChange;
             nodeType.prototype.onConnectionsChange = function () {
                 const r = onConn?.apply(this, arguments);
-                renderDialogueFace(this);
+                applyDialogueVisibility(this, { shrink: true });
+                renderDialogueFace(this, { shrink: true });
                 return r;
             };
         }
