@@ -22,8 +22,10 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
     [docs/llama_cpp_windows_install.md](docs/llama_cpp_windows_install.md), and `tools/llama_cpp_windows_doctor.py`
     checks the install.
   - **Luna-LLMPromptAPI**, **Luna-GeminiImage**, **Luna-GeminiOmniVideo** need `google-genai` for Gemini, and
-    Luna-LLMPromptAPI needs `anthropic` for its Anthropic provider. API keys are read from the environment or a `.env`
-    (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY`, ...); they are never saved in a workflow.
+    Luna-LLMPromptAPI needs `anthropic` for its Anthropic provider.
+- API keys go in a text file named `.env` in the main ComfyUI folder (`ComfyUI/.env`, next to `custom_nodes`), one per
+  line, for example `GEMINI_API_KEY=your_key`. The names are `GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`,
+  `ANTHROPIC_API_KEY` and `VERTEX_API_KEY`; they also work as environment variables. Keys are never saved in a workflow.
 
 ## Node tree
 
