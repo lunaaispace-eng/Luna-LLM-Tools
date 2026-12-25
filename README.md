@@ -24,8 +24,10 @@ git clone https://github.com/lunaaispace-eng/Luna-LLM-Tools
   - **Luna-LLMPromptAPI**, **Luna-GeminiImage**, **Luna-GeminiOmniVideo** need `google-genai` for Gemini, and
     Luna-LLMPromptAPI needs `anthropic` for its Anthropic provider.
 - API keys go in a text file named `.env` in the main ComfyUI folder (`ComfyUI/.env`, next to `custom_nodes`), one per
-  line, for example `GEMINI_API_KEY=your_key`. The names are `GEMINI_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`,
-  `ANTHROPIC_API_KEY` and `VERTEX_API_KEY`; they also work as environment variables. Keys are never saved in a workflow.
+  line, for example `GEMINI_API_KEY=your_key`. Copy the blank [.env.example](.env.example) there, rename the copy to
+  `.env` and paste your keys; if you already have a `.env`, add the lines to it. The names are `GEMINI_API_KEY`,
+  `OPENAI_API_KEY`, `XAI_API_KEY`, `ANTHROPIC_API_KEY` and `VERTEX_API_KEY`; they also work as environment variables.
+  Keys are never saved in a workflow.
 
 ## Node tree
 
