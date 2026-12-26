@@ -3577,6 +3577,7 @@ def write_prompt_api(
     audio=None,
     asset_brief: str = "",
     labelled_images: list[tuple[str, str]] | None = None,
+    reviewed_system_prompt: str | None = None,
 ) -> tuple[str, str, str]:
     """The Luna-LLMPromptAPI writer: build the messages, call the provider, clean and split.
 
@@ -3718,7 +3719,12 @@ def write_prompt_api(
         }
 
     # Output-format directive (light hint; JSON is also forced at API level via response_format)
-    if output_format == "json":
+    if reviewed_system_prompt is not None:
+        # Preserve the reviewed preset verbatim, including across file changes between review and execution.
+        if (not sys_prompt or sys_prompt != reviewed_system_prompt or custom_system_prompt
+                or output_format != "text" or split_output):
+            raise ValueError("The reviewed text preset changed. Review it again before writing.")
+    elif output_format == "json":
         sys_prompt += (
             "\n\nReturn only the final prompt as a valid JSON object. "
             "No preface, no explanations, no markdown fences."
@@ -3754,7 +3760,7 @@ def write_prompt_api(
                     "If there is no negative prompt, write [POSITIVE] then your prompt and stop."
                 )
 
-    if sys_prompt:
+    if sys_prompt and reviewed_system_prompt is None:
         sys_prompt += _grok_brief_note(provider, model_name, reasoning_effort)
 
     # Canvas dims. The node's execute() has already applied its image-dims
@@ -3950,6 +3956,9 @@ class LLMPromptAPINode(io.ComfyNode):
 
     Zero llama-cpp-python dependency. Just HTTP.
     """
+
+    # Programmatic calls only. No widget or change to saved workflows.
+    SUPPORTS_REVIEWED_PRESET = True
 
     @classmethod
     def define_schema(cls) -> io.Schema:
@@ -4199,6 +4208,7 @@ class LLMPromptAPINode(io.ComfyNode):
         audio=None,
         asset_brief: str = "",
         refs=None,
+        reviewed_system_prompt: str | None = None,
     ):
         # Provider and video-mode errors first, as before the writer core existed.
         _cfg, native_video = _video_route(provider, model_name, video, video_input_mode)
@@ -4289,7 +4299,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 quality=quality, min_p=min_p, repeat_penalty=repeat_penalty,
                 context_length=context_length, unload_after_run=unload_after_run, audio=send_audio,
                 asset_brief=naming["brief"] if naming["brief"] is not None else _refs_brief(asset_brief, refs),
-                labelled_images=labelled_images,
+                labelled_images=labelled_images, reviewed_system_prompt=reviewed_system_prompt,
             )
         except age_guard.AgeGuardError as exc:
             # Skip only what this prompt feeds; the rest of the graph and the queue run on.

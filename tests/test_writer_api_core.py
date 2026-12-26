@@ -133,6 +133,19 @@ class WriterApiCoreTest(unittest.TestCase):
 
     # ---- Step 1: characterization of today's execute ---------------------------------
 
+    def test_reviewed_preset_is_exact_or_the_call_is_held(self):
+        title = "MiniMax H3 T2V Architect"
+        system = self.mod.load_system_prompts()[title]
+        for provider in ("OpenAI", "Grok (SuperGrok)"):
+            with self.subTest(provider=provider):
+                _, rec = self._execute(provider=provider, system_prompt=title, custom_system_prompt="",
+                                       split_output=False, reviewed_system_prompt=system)
+                self.assertEqual(rec.messages()[0], {"role": "system", "content": system})
+        with self._patched() as rec, self.assertRaisesRegex(ValueError, "reviewed"):
+            self.Node.execute(**_node_kw(system_prompt=title, custom_system_prompt="", split_output=False,
+                                         reviewed_system_prompt="This was changed."))
+        self.assertEqual(rec.calls, [])
+
     def test_messages_identical_openai(self):
         _, rec = self._execute(provider="OpenAI", image=_image())
         self.assertEqual(rec.one()[0], "_send_chat_completion")
@@ -370,7 +383,7 @@ class WriterApiCoreTest(unittest.TestCase):
             "auto_settings", "reasoning_effort", "server_url", "validate", "frames", "video",
             "video_input_mode", "video_sample_frames", "gemini_video_fps", "quality",
             "min_p", "repeat_penalty", "context_length", "unload_after_run", "audio", "asset_brief",
-            "labelled_images"])
+            "labelled_images", "reviewed_system_prompt"])
         self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values()))
         schema = self._schema()
         widgets = {i.id: getattr(i, "default", None) for i in schema.inputs}

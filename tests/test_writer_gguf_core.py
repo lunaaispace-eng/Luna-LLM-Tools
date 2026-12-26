@@ -237,9 +237,22 @@ class GGUFWriterCoreTest(unittest.TestCase):
         self.assertEqual(rec["invoke"]["media_content"], [])
         self.assertFalse(rec["load"]["want_vision"])
 
-    def test_media_override_is_last_parameter(self):
+    def test_reviewed_preset_skips_format_and_thinking_tails(self):
+        title = "MiniMax H3 Ref2VA Architect"
+        system = self.mod.SYSTEM_PROMPTS[title]
+        _, rec = self._generate(system_prompt=title, custom_system_prompt="", model_name="qwen3.5-test.gguf",
+                                split_output=False, reviewed_system_prompt=system)
+        self.assertEqual(rec["invoke"]["system_prompt"], system)
+        self.assertNotIn("/no_think", rec["invoke"]["user_prompt"])
+        with self.assertRaisesRegex(ValueError, "reviewed"):
+            self._generate(system_prompt=title, custom_system_prompt="", split_output=False,
+                           reviewed_system_prompt="This was changed.")
+
+    def test_media_override_positional_compatibility(self):
         params = list(inspect.signature(self.mod._LLMRunner.generate).parameters.values())
-        self.assertEqual(params[-1].name, "media_override")
+        self.assertEqual(params[-2].name, "media_override")
+        self.assertIsNone(params[-2].default)
+        self.assertEqual(params[-1].name, "reviewed_system_prompt")
         self.assertIsNone(params[-1].default)
 
     def test_pil_to_content_jpeg(self):

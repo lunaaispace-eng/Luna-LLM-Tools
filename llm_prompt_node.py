@@ -2384,6 +2384,7 @@ class _LLMRunner:
         fps: float = 24.0,
         refs_sounds: list[tuple[str, dict]] | None = None,
         media_override: list[dict] | None = None,
+        reviewed_system_prompt: str | None = None,
     ):
         # Gate the chatty status prints for this run (warnings/errors still show).
         self._verbose = bool(verbose_logging)
@@ -2452,7 +2453,12 @@ class _LLMRunner:
         do_split = bool(split_output) and asks_for_negative(sys_prompt)
 
         # Append output format instruction
-        if output_format == "json":
+        if reviewed_system_prompt is not None:
+            # Preserve the reviewed preset verbatim, including across file changes between review and execution.
+            if (not sys_prompt or sys_prompt != reviewed_system_prompt or custom_system_prompt
+                    or output_format != "text" or split_output):
+                raise ValueError("The reviewed text preset changed. Review it again before writing.")
+        elif output_format == "json":
             sys_prompt += (
                 "\n\nReturn the output as valid JSON only. "
                 "No preface, no explanations, no markdown fences, no </think>. "
@@ -2493,7 +2499,7 @@ class _LLMRunner:
             or "qwen3-5" in m_name_lower
             or "qwen35" in m_name_lower
         )
-        if is_qwen35 and disable_thinking:
+        if reviewed_system_prompt is None and is_qwen35 and disable_thinking:
             sys_prompt = "/no_think\n" + sys_prompt + "\n/no_think"
 
         # Effective canvas dims: wired width/height, else fall back to the input
@@ -2533,7 +2539,8 @@ class _LLMRunner:
         # thinking phase entirely and output the answer directly. Massive speed
         # win (~3x). Ignored silently by non-Qwen models, so safe to always append.
         # Gated on disable_thinking so users who want reasoning can get it.
-        if disable_thinking and "qwen" in (model_name or "").lower() and "/no_think" not in final_user_prompt:
+        if (reviewed_system_prompt is None and disable_thinking and "qwen" in (model_name or "").lower()
+                and "/no_think" not in final_user_prompt):
             final_user_prompt = f"{final_user_prompt}\n\n/no_think"
 
 
@@ -2724,6 +2731,9 @@ class LLMPromptNode(io.ComfyNode):
     module-level _LLMRunner. node_id and widget names are kept identical to the
     old V1 node so existing workflows and llm_prompt_presets.js keep working.
     """
+
+    # Programmatic calls only. No widget or change to saved workflows.
+    SUPPORTS_REVIEWED_PRESET = True
 
     @classmethod
     def define_schema(cls) -> io.Schema:
