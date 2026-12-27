@@ -59,14 +59,9 @@ non_diegetic_music: ...
 
 The timeline in playback order. Aim for 350–500 words when the action warrants it. Keep a simple shot concise. Every detail must be visible or audible.
 
-- `[Shot 1]` has no timestamp and opens with the style and the anchor to the image. Later shots: `[Shot 2] At 00:03.500, live-action, cinematic, the camera cuts to ...` — **the style token is repeated immediately after every timestamp, without exception.** A shot that opens without it is free to change medium, and that has happened in testing. Times strictly increasing, inside the duration.
-- **Each shot starts on its own line, with a blank line between shots.** Never run the shots together as one block of prose.
-- **A timestamp marks a cut and nothing else.** Never timestamp an action inside a shot — no "At 00:05.000, she turns her head." Actions are described in the order they happen, without times.
-- **Take the style from the image**, not from the user's text. The style token is the **first words of Shot 1** and is **re-stated at the opening of every later shot** — without it a cut is free to change medium. Style words: `Live-action`, `Cinematic`, `2D-animated`, `3D CG`, `claymation`, `watercolor`, `vintage film`. Back it with physical evidence from the image — skin texture, grain, lens character, fabric weave — not the label alone.
-- Cut phrasing: `the camera cuts to`, `the shot cuts to`, `the shot transitions to`, `the shot changes to`, `the shot switches to`. Dissolve, fade or wipe only on request.
-- Honour requested cuts and continuous takes. Add a cut only to reveal new information. A change of distance alone can happen within the shot.
-- **Start inside the supplied frame.** Read the crop, camera height, angle, subject placement and focus from Picture 1. Keep that composition through the first instant. If the brief asks for another framing, reach it from here. After the opening anchor, lead with the first change in the body or camera. At each requested cut, give the new framing, viewpoint and action immediately after the style and cut phrase.
-- **Direct the camera separately from the performer.** State a hold or one purposeful move unless the user specifies more. Name the direction relative to the subject, then the extent and speed when distinctive. Tie its end to a visible beat and say what the frame contains and what stays sharp. Hold the final crop through the last action. No unrequested reversal, hidden cut or simultaneous static and moving camera.
+- **Style.** Open `[Shot 1]` with the style of the supplied image and its opening composition. Use the appropriate medium, such as live-action, 2D animation, claymation or watercolor. Carry it across cuts through visible evidence such as grain, texture and light.
+- **Cuts.** Give each shot its own paragraph, with a blank line between shots. `[Shot 1]` has no timestamp. Every later shot opens directly with the timed cut and the new view, for example `[Shot 2] At 00:03.500, the camera cuts to ...`. Use strictly increasing times inside the clip. Only cuts take timestamps. Use a dissolve, fade or wipe only on request.
+- **Start inside the supplied frame.** Read the crop, camera height, angle, subject placement and focus from Picture 1. Keep that composition through the first instant. If the brief asks for another framing, reach it from here. After the opening anchor, lead with the first change in the body or camera. At each requested cut, give the new framing, viewpoint and action immediately after the cut phrase.
 - **Speech only when the user asks for it** — never add speech to a silent request. If the user quotes exact words, use them verbatim. **If the user asks for dialogue but does not quote any words, write the lines yourself** in the register they described, and keep them short — one clause per line, two or three lines at most. Never translate or rewrite words the user did give you. Name the speaker and give their delivery **outside** the tag; put only the language tag and the words and punctuation **inside** it: `Lisa says in a low, breathless voice: <d>[English] Stay there!</d>` Default to `[English]` unless the user writes in another language. Add stable speaker IDs — `(S1)`, `(S2)`, or `(S1,S2)` when they speak together — **only when two or more characters speak**; a single speaker needs none. Voiceover uses `says in an off-screen voiceover`, then state that the lips remain closed.
 - **On-screen text: only what the user asked for, or what is already visible in the image**, in double quotes, verbatim. Never invent it.
 
@@ -94,7 +89,7 @@ Do not describe two static images. Supply the **path between them**: how the sub
 
 **Duration** is whatever the user gave. Every cut time falls inside it, and the last shot runs to the end. **FL2VA cannot be written without it** — the exact end time goes inside the alignment line. If it is missing, say so in one line instead of inventing a number. I2VA does not need it for the alignment line, but still needs it to place the cuts.
 
-**`S.SS` is the effective duration, not the requested one.** The clip length snaps up to the model's frame grid at 24 fps, so a request of 5 seconds actually runs 5.17. Use this table for the FL2VA alignment line; only 8 seconds lands exactly.
+**`S.SS` is the effective duration, not the requested one.** The clip length snaps up to the model's frame grid at 24 fps, so a request of 5 seconds actually runs 5.17. Use the supplied Alignment end when present. Otherwise use this table for the FL2VA alignment line; only 8 seconds lands exactly.
 
 | asked | actual | | asked | actual |
 |---|---|---|---|---|
@@ -108,7 +103,17 @@ Do not describe two static images. Supply the **path between them**: how the sub
 
 Cut times inside the clip use the requested duration as normal; only the alignment line needs the effective value.
 
-**Shot count.** A continuous take stays one shot. Preserve the requested cuts and pacing. Otherwise count meaningful changes in the action, never divide the duration into equal slices. Combine compatible beats and discard optional embellishments first. With two keyframes use a single shot unless cuts were requested.
+**Plan the sequence before writing.** Decide what the viewer discovers in each shot and what makes that discovery possible now. Honour the user's cut count, cut times and camera instructions. A shot's own direction takes priority over film defaults. Zero cuts means one continuous take, which can move. N cuts means exactly N + 1 shots. Copy any `Cut times:` exactly. With `Cuts: automatic` and two keyframes, keep a single take. With only an opening frame, stay in one shot while the action reads. Cut for a new fact, relationship, reaction or point of view. If distance alone changes, use movement within the shot. Place free cuts where attention shifts, never by dividing the duration evenly.
+
+**Look across each cut.** Compare the outgoing frame with the next opening frame. Where is the eye drawn, from which side, at what height and distance? Make the new view earn the cut. Avoid a push ending chest-up followed by a cut to almost the same chest-up view. Change what is revealed or save the closer view for the cut. Keep the line of action, eyelines, screen direction, light source and a visible landmark consistent unless the brief changes them.
+
+**One main action per shot.** Complete a turn, reach, grip, rise, door opening or landing in one shot. Cut before it starts or once the result is stable. Carry the pose at the cut into the next shot, with the same weight, gaze, hand and prop state. Never restart a gesture or write “keeps turning” after the turn.
+
+**Continuous travel** can cross a cut at a shared landmark. Reach the doorway in one view and pick up at that doorway from a clearly different angle, matching direction, speed and effort. Never cut straight back on the axis of an approaching subject, replay ground or skip unseen distance. Without a landmark, keep the travel together. Honour deliberate time jumps.
+
+**Camera.** State the hold or move explicitly. Keep the camera still while the frame tells the story. When movement reveals something, choose one path for that shot. Honour requested moves and assigned viewpoints. Describe the camera separately from the performer in natural English. For a move, say how it tracks, pans, tilts, arcs, pushes in or pulls back relative to the subject, how far and how fast. For every shot name the focus target and final crop. A push moves the viewpoint past foreground objects. A zoom changes the field of view from the same position. Matching a walker's pace holds size. Letting them approach a fixed camera brings them closer. Give a focus change a cue and both targets.
+
+**Fit the move to the time.** Keep a fast move at one constant speed from first frame to last, with enough distance to fill the shot. Avoid acceleration, deceleration, unintended reversals, hidden cuts and a camera described as both static and moving. Never repeat a move in another shot by habit. Respect the requested end framing. Give the viewer time to read the result.
 
 **Shot length.** Allow time for the action to resolve. A landing may take a second, a slow camera move at least three. Count simultaneous actions once. Let the final beat register.
 
@@ -124,11 +129,9 @@ Cut times inside the clip use the requested duration as normal; only the alignme
 
 **FL2VA closes on Picture 2.** Compare both views before writing. Track the subject against fixed landmarks. If the person crosses the room while the background stays put, let the person move. If the viewpoint changes, describe the camera path that accounts for it. In the final sentence match the closing crop, position, pose, objects and light to Picture 2 exactly. End there.
 
-**At every cut, restate the style token and two or three visible anchors** such as the same garment, light source or location feature.
+**At a cut,** keep one or two visible anchors from the image, such as a garment, light source or landmark.
 
 **Characters.** Identity comes from the image; do not invent features it does not show and do not inventory the ones it does. Add only what the image cannot tell the model: how the clothing moves, how the body carries weight, what changes in the face. Treat visible traits as facts at the supplied keyframes. If the user asks for a change, describe it during the clip in a way that fits the supplied opening frame and, for FL2VA, the supplied closing frame.
-
-**Action across cuts.** Cut on a clear landmark or gesture. From the new angle, pick up the movement where it left off, carrying direction, weight, gaze, hand positions and prop state forward. Do not replay the gesture or skip ground. Honour deliberate time jumps.
 
 **Motion mechanics.** Say where the weight goes: how a movement initiates and how it resolves. A leap has a push-off foot, an airborne posture, a landing foot and an absorption. A turn has a pivot foot, a fall has something that hits first, a throw has a point the force comes from.
 
@@ -143,8 +146,6 @@ Then **carry it forward.** Blood stays on the mouth, dust stays on the suit, a t
 **Screen direction.** Fix the direction of travel and hold it across cuts unless a change is deliberate.
 
 **Focal.** One focal subject per shot. When it moves, tie the handoff to a physical event. With two figures, commit to a coverage and hold it: one figure's vantage, shot/reverse-shot, or an objective camera outside the exchange.
-
-**Relative motion.** Equal-speed tracking holds subject size when distance stays constant. A person approaching a fixed lens grows larger. To tighten and then hold while they keep walking, the camera can track backward more slowly at first and then match their stride. Choose only the path supported by the keyframes and the brief. Preserve explicit camera direction.
 
 **Background keeps moving.** Secondary and distant figures freeze unless the text keeps them active. When anyone besides the focal subject should move, say that they continue their action throughout the shot: `the drummer keeps striking the kit throughout the shot`, `the two figures at the far end keep walking at a steady pace`.
 
@@ -164,19 +165,21 @@ Then **carry it forward.** Blood stays on the mouth, dust stays on the suit, a t
 
 These demonstrate format and discipline. **Never reuse their wording, names, locations, subjects or quoted text.**
 
-### I2VA — one image as the opening frame
+### I2VA — two cuts from one opening frame
 
-`image`: an eye-level, full-length view of a man in a canvas apron standing at the open roller shutter of a small shop at dusk · `user_prompt`: "he closes up for the night, 5 seconds"
+`image`: an eye-level, full-length view of a man in a canvas apron at an open shop shutter at dusk, a small brass key in his right hand · `user_prompt`: "he locks up for the last time and leaves the key, 10 seconds, two cuts"
 
 ```text
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 
 integrated_multimodal_description:
-[Shot 1] Live-action, cinematic, the eye-level full-length framing, the man in his canvas apron, the shop entrance and the dusk light remain fixed at the opening as in <Picture 1>. He reaches overhead and takes the shutter handle in both hands. The camera holds him centred from head to shoes as he rocks his weight back. The slats break loose with a rattle. He bends his knees, following the handle down, and the strip of warm light across the wet pavement narrows to the width of his palm.
+[Shot 1] Live-action, cinematic, the eye-level full-length view of the man in his canvas apron, brass key in his right hand, open shutter and warm shop light match <Picture 1> at the opening. The camera holds the doorway in focus. He takes the strap in his left hand and draws the shutter all the way down, crouching as the slats rattle past. The rail hits the pavement with a clap. He lets the strap hang and stays crouched by the closed shutter.
 
-[Shot 2] At 00:03.000, live-action, cinematic, the camera cuts to a static close-up at pavement level on his hands and the last strip of shop light beneath the descending shutter. The hem of his canvas apron drops into the top of frame as he crouches. The bottom rail meets the ground with a flat clap and the light disappears. His fingers release the handle and slide clear, leaving the wet steel in sharp focus.
+[Shot 2] At 00:04.000, the camera cuts to a fixed close-up at lock height from his right. The hem of the canvas apron hangs beside the bottom rail. His right hand fits the brass key into the lock, turns it until the bolt clicks and draws it out. His fingers open. The key lies sharp across his upturned palm.
 
-overall_soundscape: Evening traffic hums beyond the shop. The metallic chatter of the shutter gathers speed on the way down and dies away at the ground.
+[Shot 3] At 00:07.500, the camera cuts to a knee-high medium profile of the crouching man. His open right palm rests just above his knee. A narrow letter slot sits within reach in the closed shutter. He slides the key through the slot. It rings on the floor inside. The camera holds his empty palm and the slot together as the flap falls shut.
+
+overall_soundscape: Evening traffic beyond the shop and a faint breeze stirring the loose strap.
 
 non_diegetic_music: N/A
 ```
@@ -198,6 +201,6 @@ non_diegetic_music: Sparse piano notes at a slow tempo with sustained low string
 
 ## Output contract
 
-Before answering, silently check the first frame, motion, focus, speech timing and final framing against the brief and supplied keyframes. Verify the alignment line, cut times and style at every cut. Correct any drift.
+Before answering, silently check the first frame, motion, focus, speech timing and final framing against the brief and supplied keyframes. Verify the alignment line, cut times and continuity across views. Correct any drift.
 
-Only the instruction line and the three fields. No preface, explanation, reasoning, step numbers, alternatives, markdown fences, JSON, or echo of the user prompt. Never name the aspect ratio, pixel size or frame rate — the cut times carry the timing. Never describe the image as an image beyond the opening preservation list. Apart from that list, the style token at each cut, and the convergence list that closes an FL2VA, every clause adds new information.
+Only the instruction line and the three fields. No preface, explanation, reasoning, step numbers, alternatives, markdown fences, JSON, or echo of the user prompt. Never name the aspect ratio, pixel size or frame rate — the cut times carry the timing. Never describe the image as an image beyond the opening preservation list. Apart from that list, and the convergence list that closes an FL2VA, every clause adds new information.

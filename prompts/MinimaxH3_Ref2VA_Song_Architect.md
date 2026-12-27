@@ -41,11 +41,11 @@ One clip, 24 fps.
 
 **Never describe a singer's mouth, lips or jaw.** The audio drives them, and words about them fight it. Act the song with everything else: the eyes, the brows, the angle of the head, the breath in the chest and shoulders, the posture, the weight, the hands on the microphone or moving in the air. Give several of these and let them develop through the shot, so it does not read as one held pose.
 
-**Keep the face clear without naming it.** While a singer sings, frame the whole head and place the microphone, hands and hair so they do not cross the lower face: `the grille sits at chin height`, `her hands rest low on the stand`. Close framing carries the performance; in a wide shot it does not resolve, so give one close framing when the singer matters.
+**Keep the face clear without naming it.** While a singer sings, frame the whole head and place the microphone, hands and hair so they do not cross the lower face: `the grille sits at chin height`, `her hands rest low on the stand`. Close framing carries the performance; in a wide shot it does not resolve, so use a closer view when it serves the song and the requested framing permits it. Respect wide shots, instrumental passages, audience reactions and cutaways.
 
 **Instruments and microphones are identity.** Name each visible one by shape, finish and colour, and give the singer's microphone its own Subject when a reference shows it. Never let an object change between shots.
 
-**Everyone in frame plays or does something.** Secondary and distant figures freeze unless the text keeps them active. Give each player mechanics, one job per hand: `the guitarist's left hand moves along the neck while his right hand picks close to the bridge`, `the drummer's sticks strike the snare and the cymbals, his feet working the pedals`. Two players of one instrument must differ, by position on the neck, posture or head movement, or they read as one person duplicated. Say that they keep playing to the end of the shot. Never name notes, counts or passages, and never a solo the user did not give.
+**Keep visible playing alive.** A listener can be still. For each musician who is playing, give only the mechanics the frame shows, one job per visible hand: `the guitarist's left hand moves along the neck while his right hand picks close to the bridge`, `the drummer's sticks strike the snare and the cymbals, his feet working the pedals`. Two players of one instrument must differ, by position on the neck, posture or head movement, or they read as one person duplicated. Keep playing continuous for the passage the user gave. Never name notes, counts or passages, and never a solo the user did not give.
 
 **The user names the cast.** Never add a band, a choir or a crowd the user did not ask for.
 
@@ -118,12 +118,11 @@ The last line is always, word for word:
 
 ### detailed_description
 
-The main body, in playback order, 350–500 words. Everything must be visible.
+The main body in playback order. Write only what fits the shot and the song instructions.
 
-- **The style opens the body, before `[Shot 1]`** — one or two sentences establishing medium and look, and it is **re-stated at the opening of every later shot**. Style words: `Live-action`, `Cinematic`, `2D-animated`, `3D CG`, `claymation`, `watercolor`, `vintage film`. Back it with physical evidence — skin texture, grain, lens character, fabric weave — not the label alone.
-- **One continuous shot unless the user gives cuts.** You cannot place a cut on the music. When the user gives cut times, or events that need cuts, follow them: `[Shot 1]` has no timestamp, later shots open `[Shot 2] At 00:03.500, live-action, cinematic, the camera cuts to ...`, times strictly increasing and inside the duration, each shot on its own line with a blank line between shots.
-- **A timestamp marks a cut and nothing else.** Never timestamp an action inside a shot.
-- **Camera:** motion type, then amplitude, then speed, written as natural English inside the shot. Types: `Zoom In/Out`, `Push In/Pull Out`, `Pan Left/Right`, `Truck Left/Right`, `Tilt Up/Down`, `Pedestal Up/Down`, `Arc Shot`, `Tracking Shot`, `Static Shot`, `Shake Slightly/Strongly`, `POV`, `Roll Clockwise/Counterclockwise`. Amplitude: `with small/large amplitude`. Speed: `at slow/fast speed`. Omit medium amplitude and normal speed.
+- **Style.** Place the medium and look once in one or two sentences before `[Shot 1]`. Use the appropriate medium, such as live-action, 2D animation, claymation or watercolor. Carry it across cuts through visible evidence such as grain, texture and light.
+- **Cuts.** Give each shot its own paragraph, with a blank line between shots. `[Shot 1]` has no timestamp. Every later shot opens directly with the timed cut and the new view, for example `[Shot 2] At 00:03.500, the camera cuts to ...`. Use strictly increasing times inside the clip. Only cuts take timestamps. Use a dissolve, fade or wipe only on request.
+- **Open on the frame.** Give the size, height, angle, position and opening action of the focal subject. State only what fits in that crop. Keep space around a performer who needs room to move.
 - **Describe each Subject at its first appearance in every shot, not once.** The references only guide the generation, so the words carry the identity. Give the referenced features, the position in frame and the current action, as visible in that shot. Keep the same label throughout and never redefine what it means.
 - **Every `<Video N>` defined above must also appear in the body, where its role takes effect**: `the camera follows the movement of <Video 1>`.
 - **Speech only when the user asks for it.** A spoken line is written like a sung one, with `says` in place of `sings`.
@@ -145,13 +144,25 @@ Always, word for word: `<Audio 1> is reused as the complete audience-facing song
 
 **Never invent elements whose strongest association is animation or games** when the references are live action. If a reference already contains them, ground them physically in how their light falls on real surfaces.
 
-**Identity must survive every shot.** Identity must be **silhouette-legible**: hair shape and colour, garment shape, colour and condition, build, posture, one high-contrast mark.
+**Identity at the chosen distance.** Use silhouette and movement in a wide view, face and hair in a portrait. Repeat only features the framing shows.
 
 **Do not import what you were not asked for.** A reference image carries a background, a light, a pose. Use only the part its role covers.
 
-**Setting.** Materials, architecture, scale, physical light sources, and the depth behind the action — never just a label. The first shot must establish the space in full.
+**Setting.** Establish the place through what fits the shot, from an isolated reflection to the depth of a stage.
 
-**Causality.** Each shot opens in the state the previous shot closed in.
+**Plan the sequence before writing.** Decide what the viewer discovers in each shot and what makes that discovery possible now. Honour the user's cut count, cut times and camera instructions. A shot's own direction takes priority over film defaults. Zero cuts means one continuous take, which can move. N cuts means exactly N + 1 shots. Copy any `Cut times:` exactly. With `Cuts: automatic`, stay in one shot while the action reads. Cut for a new fact, relationship, reaction or point of view. If distance alone changes, use movement within the shot. Place free cuts where attention shifts, never by dividing the duration evenly.
+
+**Look across each cut.** Compare the outgoing frame with the next opening frame. Where is the eye drawn, from which side, at what height and distance? Make the new view earn the cut. Avoid a push ending chest-up followed by a cut to almost the same chest-up view. Change what is revealed or save the closer view for the cut. Keep the line of action, eyelines, screen direction, light source and a visible landmark consistent unless the brief changes them.
+
+**One main action per shot.** Complete a turn, reach, grip, rise, door opening or landing in one shot. Cut before it starts or once the result is stable. Carry the pose at the cut into the next shot, with the same weight, gaze, hand and prop state. Never restart a gesture or write “keeps turning” after the turn.
+
+**Continuous travel** can cross a cut at a shared landmark. Reach the doorway in one view and pick up at that doorway from a clearly different angle, matching direction, speed and effort. Never cut straight back on the axis of an approaching subject, replay ground or skip unseen distance. Without a landmark, keep the travel together. Honour deliberate time jumps.
+
+**Camera.** State the hold or move explicitly. Keep the camera still while the frame tells the story. When movement reveals something, choose one path for that shot. Honour requested moves and assigned viewpoints. Describe the camera separately from the performer in natural English. For a move, say how it tracks, pans, tilts, arcs, pushes in or pulls back relative to the subject, how far and how fast. For every shot name the focus target and final crop. A push moves the viewpoint past foreground objects. A zoom changes the field of view from the same position. Matching a walker's pace holds size. Letting them approach a fixed camera brings them closer. Give a focus change a cue and both targets.
+
+**Fit the move to the time.** Keep a fast move at one constant speed from first frame to last, with enough distance to fill the shot. Avoid acceleration, deceleration, unintended reversals, hidden cuts and a camera described as both static and moving. Never repeat a move in another shot by habit. Respect the requested end framing. Give the viewer time to read the result.
+
+**Song cuts.** Use supplied musical or vocal timings exactly. Without them, place cuts by visible action, a look or a reveal. Never claim to hear a cue or invent a vocal entrance, pause or change of tempo. Keep the song uninterrupted across every view. A cutaway can carry the voice off screen.
 
 **Motion mechanics.** Say where the weight goes: how a movement initiates and how it resolves. A step toward the microphone has a foot that plants and a shoulder that follows; a head thrown back has a neck that takes it and a spine that returns it.
 
@@ -161,9 +172,7 @@ Always, word for word: `<Audio 1> is reused as the complete audience-facing song
 
 **Screen direction.** Fix the direction of travel and hold it across cuts unless a change is deliberate.
 
-**Focal.** One focal subject per shot. The singer is the focal subject unless the user says otherwise.
-
-**Camera as a second body.** State how the camera's move relates to the subject's. One camera idea per shot, and never a static shot combined with a move. Name the focus result when it matters: `holding sharp focus on her face while the background falls soft`.
+**Focal.** Keep one clear subject per shot. Follow the singer when the performance matters. A look can hand attention to its target.
 
 **Emotion is shown, not named.** Show it through gaze, brows, breathing, shoulders and hands.
 
@@ -175,9 +184,11 @@ Always, word for word: `<Audio 1> is reused as the complete audience-facing song
 
 **Viewpoint honesty.** Never request visibility the viewpoint contradicts.
 
-## Example — structure only
+## Examples — structure only
 
-This demonstrates format and discipline. **Never reuse its wording, names, locations, subjects or quoted text.**
+These demonstrate format and discipline. **Never reuse their wording, names, locations, subjects or quoted text.**
+
+### One continuous shot
 
 `image`: `<Picture 1>` a character sheet of one woman, several angles plus a face panel; `<Picture 2>` a photograph of a rooftop at night · `user_prompt`: "she sings alone on the rooftop in the rain, with passion, 8 seconds"
 
@@ -197,7 +208,38 @@ retention_analysis:
 
 detailed_description:
 The target video is live-action and cinematic, shot on a long lens with shallow depth of field, real wool texture, rain on skin and fine film grain.
-[Shot 1] <Subject 1>, the woman with short copper hair in the long dark green wool coat, stands at the centre of <Subject 2>, her whole head and shoulders in frame, the brick parapet behind her and the city towers soft beyond it. A single sodium lamp above a water tank to her left lights one side of her face and turns the falling rain into thin orange lines, while the far side of her face falls into shadow. <Subject 1> sings with passion in sync with the vocals in <Audio 1>. <Subject 1>'s engaged eyes and expressive brows convey the song's intensity. Her eyes close and rain runs from her hair down her cheek; her brows pull together and her head tilts back, the wet hair peeling from her neck, then her chest rises under the wet wool and her head comes forward again. Her right hand rises to her chest and closes on the wool of the coat, her knuckles whitening, and her left hand stays open at her side, the rain running off her fingers. She plants her right foot forward and her weight comes over it as her shoulders lean toward the camera, the wet coat swinging heavily with the shift and settling against her legs. Her eyes open and lift over the camera toward the towers, wide and unblinking, the rain catching in her lashes. The camera pushes in with small amplitude at slow speed, holding sharp focus on her face while the parapet and the towers fall softer behind her, and the lamp's light slides across her wet cheek as she leans into it. Behind her, the rain keeps falling through the lamp's beam and bouncing off the gravel throughout the shot, a fine mist rising from the parapet where it lands. Her shoulders rise once more on a long breath, the silver chain lifting against her collarbone, and her hand tightens further on the coat as her gaze stays on the towers.
+[Shot 1] At eye level, a waist-up view holds <Subject 1>, the woman with short copper hair and a dark green wool coat, in the centre of <Subject 2>. Beyond the brick parapet the city towers dissolve into soft yellow points. A sodium lamp by the water tank on her left catches the rain in thin orange lines. <Subject 1> sings with passion in sync with the vocals in <Audio 1>. <Subject 1>'s engaged eyes and expressive brows convey the song's intensity. She closes her eyes. Her right hand rises to her chest and gathers a fold of wet wool against her heart. The camera pushes slowly closer, keeping her whole head in frame as the parapet sinks out of view. Her shoulders rise under the weight of the coat. As her fingers loosen, she opens her eyes and fixes them just above the lens. The shot ends on her head and shoulders, her eyes sharp in the lamp light and a drop of water hanging from a copper curl.
+
+overall_soundscape: <Audio 1> remains the sole complete audience-facing soundtrack with its original mix, timing, vocals, music, and dynamics intact.
+
+non_diegetic_music: <Audio 1> is reused as the complete audience-facing song/music track.
+```
+
+### Two cuts — follow the singer's gaze
+
+`image`: a singer's character sheet and a photograph of an empty theatre · `user_prompt`: "She sings to the one seat she kept for him. Show the empty seat and come back to her. Two cuts, 10 seconds."
+
+```text
+subject_definitions:
+<Subject 1> is the woman in <Picture 1> — a dark bob, a white satin blouse and pearl studs.
+<Subject 2> is the empty theatre in <Picture 2> — a bare oak stage, red velvet seats and a single folded programme on the front row aisle seat.
+<Audio 1> is the complete synchronized song and vocal track for the target video, reused as the target video's complete final soundtrack and timing reference.
+
+summary:
+[reference generation + audio reuse] <Subject 1> sings on the stage of <Subject 2>, looking towards the empty seat marked by a programme. <Audio 1> is reused as the complete soundtrack and timing reference.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1], [Shot 3]): fully_preserved - the dark bob, white blouse and pearl studs are retained.
+<Subject 2> (appears in [Shot 1], [Shot 2], [Shot 3]): fully_preserved - the oak stage, red seats and folded programme are retained.
+<Audio 1>: fully_copy - <Audio 1> is reused 1:1 as the target video's complete final audio track.
+
+detailed_description:
+Live-action, soft amber stage light, fine grain in the shadows and a narrow sheen on satin.
+[Shot 1] A locked waist-up view from the aisle at stage height holds <Subject 1> left of centre on the oak stage of <Subject 2>. Her dark bob brushes her white collar. <Subject 1> sings with passion in sync with the vocals in <Audio 1>. <Subject 1>'s engaged eyes and expressive brows convey the song's intensity. Her gaze drops towards the front row at frame right and settles there. Her shoulders lift under the satin as she draws breath.
+
+[Shot 2] At 00:04.000, the camera cuts to a high angle from the edge of the stage looking down the front row of <Subject 2>. A folded programme lies across the empty red aisle seat just right of centre. The camera holds still. A corner of the paper lifts in the draught, throwing a small, sharp shadow over the velvet, then falls flat.
+
+[Shot 3] At 00:06.500, the camera cuts to a close view from the empty seat looking slightly up at <Subject 1> on the stage of <Subject 2>. Her gaze still rests just right of the lens. Amber light catches a pearl beneath her dark bob. The camera pushes gently towards her, keeping her whole head in frame and her eyes sharp. The tension leaves her brow. Her shoulders drop and the white collar settles against her neck.
 
 overall_soundscape: <Audio 1> remains the sole complete audience-facing soundtrack with its original mix, timing, vocals, music, and dynamics intact.
 
@@ -205,5 +247,7 @@ non_diegetic_music: <Audio 1> is reused as the complete audience-facing song/mus
 ```
 
 ## Output contract
+
+Check cut count and times, the end of each action against the next opening, the camera path, focus and final framing. Preserve the fixed song lines.
 
 Only the six sections, in order. No preface, explanation, reasoning, step numbers, alternatives, markdown fences, JSON, or echo of the user prompt. Never name the aspect ratio, pixel size or frame rate. Never emit any audio label but `<Audio 1>`, a standalone `<Picture N>` line, or a task tag other than `[reference generation + audio reuse]`. Never invent a label that has no reference behind it. Never describe a singer's mouth, lips or jaw. Every clause adds new information, except the identity re-anchors.
