@@ -48,7 +48,6 @@ import folder_paths
 from comfy_api.latest import io
 
 # Bundled output cleaner â€” no external dependencies
-from . import age_guard
 from . import luna_naming
 from .output_cleaner import (
     OutputCleanConfig, clean_model_output, normalize_prompt_separator, split_positive_negative, strip_code_fence_lines,
@@ -2332,7 +2331,6 @@ class _LLMRunner:
     # Main entry point
     # ------------------------------------------------------------------
 
-    @age_guard.guard_writer
     def generate(
         self,
         model_name: str,
@@ -2963,11 +2961,7 @@ class LLMPromptNode(io.ComfyNode):
         if naming["brief"] is not None:
             call_kwargs["asset_brief"] = naming["brief"]
         with _RUNNER_LOCK:
-            try:
-                positive, negative, log = _RUNNER.generate(**call_kwargs)
-            except age_guard.AgeGuardError as exc:
-                # Skip only what this prompt feeds; the rest of the graph and the queue run on.
-                return io.NodeOutput(*age_guard.blocked_outputs(str(exc)))
+            positive, negative, log = _RUNNER.generate(**call_kwargs)
             stats = dict(getattr(_RUNNER, "last_stats", {}) or {})
             reasoning = getattr(_RUNNER, "last_reasoning", "") or ""
         positive, negative, log = _naming_finish(naming, positive, negative, log, "Luna-LLMPrompt")

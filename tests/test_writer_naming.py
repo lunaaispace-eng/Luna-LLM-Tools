@@ -198,25 +198,27 @@ class WriterNamingTest(_Writers, unittest.TestCase):
         self.assertEqual(pos, "<Picture 2> left")
         self.assertNotIn(self.ln.mismatch("qwen", "minimax"), log)
 
-    def test_a_stopped_write_stays_stopped(self):
-        age_guard = _comfy.load("age_guard")
+    def test_musical_directions_and_adult_ages_reach_both_writers(self):
+        for run in (self.run_api, self.run_gguf):
+            for idea in ("A woman twenty five years old dances with sensual movements.",
+                         "A pianist plays a sensual ballad in D minor.", "A family hikes in the woods."):
+                with self.subTest(writer=run.__name__, idea=idea):
+                    reply = "The pianist plays in D minor."
+                    positive, _, _, sent = run(reply, user_prompt=idea, split_output=False)
+                    self.assertIn(idea, sent)
+                    self.assertEqual(positive, reply)
+
+    def test_a_writer_failure_is_not_replaced_with_a_naming_warning(self):
         for w in self.WRITERS:
             with self.subTest(writer=w):
                 target = self.api if w == "api" else self.gguf._LLMRunner
-
-                def boom(*a, **k):
-                    raise age_guard.AgeGuardError("stopped")
-                with mock.patch.object(target, "write_prompt_api" if w == "api" else "generate", boom), \
-                        contextlib.redirect_stdout(io.StringIO()) as console:
+                method = "write_prompt_api" if w == "api" else "generate"
+                with mock.patch.object(target, method, side_effect=RuntimeError("writer stopped")), \
+                        self.assertRaisesRegex(RuntimeError, "writer stopped"):
                     if w == "api":
-                        out = self.api.LLMPromptAPINode.execute(**_node_kw(user_prompt="@image9"))
+                        self.api.LLMPromptAPINode.execute(**_node_kw(user_prompt="@image9"))
                     else:
-                        out = self.gguf.LLMPromptNode.execute(**_gen_kw(user_prompt="@image9"))
-                from comfy_execution.graph_utils import ExecutionBlocker
-                self.assertIsInstance(out.args[0], ExecutionBlocker)
-                self.assertIsInstance(out.args[1], ExecutionBlocker)
-                self.assertEqual(out.args[2], "stopped")                 # no naming warning added
-                self.assertNotIn("@image9", console.getvalue())
+                        self.gguf.LLMPromptNode.execute(**_gen_kw(user_prompt="@image9"))
 
 
 class PresetRowsTest(_Writers, unittest.TestCase):
