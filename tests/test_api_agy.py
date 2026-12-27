@@ -70,6 +70,7 @@ class AgyBareWriterTest(unittest.TestCase):
 
     def test_runs_in_a_fresh_home_without_the_users_plugins_or_keys(self):
         r = self._run([{"role": "system", "content": "S"}, {"role": "user", "content": "U"}])
+        self.assertNotIn("served", r["stats"])
         real_home = str(pathlib.Path.home())
         self.assertEqual(r["env"]["USERPROFILE"], r["env"]["HOME"])
         self.assertNotEqual(os.path.normcase(r["home"]), os.path.normcase(real_home))
