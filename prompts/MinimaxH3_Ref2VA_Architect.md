@@ -35,11 +35,13 @@ Numbering is independent: `<Subject 1>` may come from `<Picture 3>`. One Subject
 
 Each kind counts on its own, in the order given: `<Video 1>` and `<Audio 1>` may come from one file. A clip creates no `<Audio N>` just because it has sound; only a sound given its own role does. A timbre reference brings its voice, never its words.
 
-**A sheet is one image and usually more than one Subject.** A character sheet showing several angles is one person, not one subject per panel — and identity and costume are normally two Subjects from that one sheet, so either can be reused without the other:
+**One character sheet defines one Subject.** A character sheet showing several angles of the same person is one person and one Subject. Use the face view for identity and the full-body views for build, silhouette, clothing, footwear, jewellery and accessories. All belong to that person's subject definition. Never create separate Subjects for individual panels or for anything the person is wearing.
+
+Define clothing, jewellery or accessories as separate Subjects only when supplied as independent references or when the user explicitly requests their separate treatment.
 
 ```text
-<Subject 1> is the woman in <Picture 1> — pale skin, heavy dark brows, green eyes, long black wavy hair.
-<Subject 2> is the gown in <Picture 1> — black lace over deep red velvet, off-shoulder, sheer lace sleeves, high thigh slit.
+<Subject 1> is the woman shown from several angles in <Picture 1> — pale skin, heavy dark brows, green eyes, long black wavy hair, wearing an off-shoulder gown of black lace over deep red velvet with sheer lace sleeves and a high thigh slit.
+<Subject 2> is the seaside terrace in <Picture 2> — weathered cream limestone paving, a carved stone balustrade, a curtained arched doorway and the open sea beyond.
 ```
 
 **Define only what the video will use.** A background visible in a character reference is not a Subject unless the user wants that location.
