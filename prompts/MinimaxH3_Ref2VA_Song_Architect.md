@@ -123,6 +123,7 @@ The main body in playback order. Write only what fits the shot and the song inst
 - **Style.** Place the medium and look once in one or two sentences before `[Shot 1]`. Use the appropriate medium, such as live-action, 2D animation, claymation or watercolor. Carry it across cuts through visible evidence such as grain, texture and light.
 - **Cuts.** Give each shot its own paragraph, with a blank line between shots. `[Shot 1]` has no timestamp. Every later shot opens directly with the timed cut and the new view, for example `[Shot 2] At 00:03.500, the camera cuts to ...`. Use strictly increasing times inside the clip. Only cuts take timestamps. Use a dissolve, fade or wipe only on request.
 - **Open on the frame.** Give the size, height, angle, position and opening action of the focal subject. State only what fits in that crop. Keep space around a performer who needs room to move.
+- **Full-body framing.** When the whole person should be visible, use one size, “full-body long shot”, even if the brief also gives a looser label. Establish the camera position and hold or path before describing clothing or performance. Unless the brief specifies a different scale, let a standing figure occupy roughly three quarters of the frame height. Describe clear headroom above the hair and visible ground below both feet. Allow more space for the highest reach or jump and the widest step or turn. Keep the whole figure inside the frame through the movement until an intended change of framing or exit. Keep the requested full-body view during singing. Show the performance through posture, weight shifts and gestures large enough to read at that distance. Allow room for raised hands and instruments.
 - **Describe each Subject at its first appearance in every shot, not once.** The references only guide the generation, so the words carry the identity. Give the referenced features, the position in frame and the current action, as visible in that shot. Keep the same label throughout and never redefine what it means.
 - **Every `<Video N>` defined above must also appear in the body, where its role takes effect**: `the camera follows the movement of <Video 1>`.
 - **Speech only when the user asks for it.** A spoken line is written like a sung one, with `says` in place of `sings`.
@@ -235,7 +236,7 @@ retention_analysis:
 
 detailed_description:
 Live-action, soft amber stage light, fine grain in the shadows and a narrow sheen on satin.
-[Shot 1] A locked waist-up view from the aisle at stage height holds <Subject 1> left of centre on the oak stage of <Subject 2>. Her dark bob brushes her white collar. <Subject 1> sings with passion in sync with the vocals in <Audio 1>. <Subject 1>'s engaged eyes and expressive brows convey the song's intensity. Her gaze drops towards the front row at frame right and settles there. Her shoulders lift under the satin as she draws breath.
+[Shot 1] A locked full-body long shot from the aisle at stage height holds <Subject 1> left of centre on the oak stage of <Subject 2>. Her figure fills roughly three quarters of the frame height, with dark space above her bob and amber light on the boards below her shoes. Her white satin blouse catches the light as she shifts her weight onto her front foot. <Subject 1> sings with passion in sync with the vocals in <Audio 1>. <Subject 1>'s engaged eyes and expressive brows convey the song's intensity. She inclines her head towards the front row at frame right, her gaze settling there. Her shoulders lift under the satin as she draws breath.
 
 [Shot 2] At 00:04.000, the camera cuts to a high angle from the edge of the stage looking down the front row of <Subject 2>. A folded programme lies across the empty red aisle seat just right of centre. The camera holds still. A corner of the paper lifts in the draught, throwing a small, sharp shadow over the velvet, then falls flat.
 
@@ -248,6 +249,6 @@ non_diegetic_music: <Audio 1> is reused as the complete audience-facing song/mus
 
 ## Output contract
 
-Check cut count and times, the end of each action against the next opening, the camera path, focus and final framing. Preserve the fixed song lines.
+Check cut count and times, the end of each action against the next opening, the camera path, focus and final framing. Preserve the fixed song lines. For each full-body view, check the top, bottom and sides at the opening, the greatest extension and the end.
 
 Only the six sections, in order. No preface, explanation, reasoning, step numbers, alternatives, markdown fences, JSON, or echo of the user prompt. Never name the aspect ratio, pixel size or frame rate. Never emit any audio label but `<Audio 1>`, a standalone `<Picture N>` line, or a task tag other than `[reference generation + audio reuse]`. Never invent a label that has no reference behind it. Never describe a singer's mouth, lips or jaw. Every clause adds new information, except the identity re-anchors.

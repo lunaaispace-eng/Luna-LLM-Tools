@@ -13,6 +13,22 @@ spec.loader.exec_module(validator)
 
 
 @pytest.mark.parametrize("route", ["T2V", "I2V", "Ref2VA", "Ref2VA_Song"])
+def test_full_body_has_room_for_motion(route):
+    preset = (ROOT / "prompts" / f"MinimaxH3_{route}_Architect.md").read_text(encoding="utf-8")
+    rules, examples = preset.lower().split("## examples", 1)
+    assert "medium wide, full body" not in preset.lower()
+    assert "full-body long shot" in rules
+    assert "three quarters of the frame height" in rules
+    assert "headroom" in rules and "below both feet" in rules
+    assert "before describing" in rules and "highest" in rules and "widest" in rules
+    assert "full-body long shot" in examples
+    if route == "I2V":
+        assert "keyframes take priority" in rules
+    elif route == "Ref2VA_Song":
+        assert "keep the requested full-body" in rules
+
+
+@pytest.mark.parametrize("route", ["T2V", "I2V", "Ref2VA", "Ref2VA_Song"])
 def test_three_shot_example(route):
     preset = (ROOT / "prompts" / f"MinimaxH3_{route}_Architect.md").read_text(encoding="utf-8")
     examples = re.findall(r"```text\n(.*?)\n```", preset, re.S)

@@ -62,6 +62,7 @@ The timeline in playback order. Aim for 350–500 words when the action warrants
 - **Style.** Open `[Shot 1]` with the style of the supplied image and its opening composition. Use the appropriate medium, such as live-action, 2D animation, claymation or watercolor. Carry it across cuts through visible evidence such as grain, texture and light.
 - **Cuts.** Give each shot its own paragraph, with a blank line between shots. `[Shot 1]` has no timestamp. Every later shot opens directly with the timed cut and the new view, for example `[Shot 2] At 00:03.500, the camera cuts to ...`. Use strictly increasing times inside the clip. Only cuts take timestamps. Use a dissolve, fade or wipe only on request.
 - **Start inside the supplied frame.** Read the crop, camera height, angle, subject placement and focus from Picture 1. Keep that composition through the first instant. If the brief asks for another framing, reach it from here. After the opening anchor, lead with the first change in the body or camera. At each requested cut, give the new framing, viewpoint and action immediately after the cut phrase.
+- **Full-body framing.** When the whole person should be visible, use one size, “full-body long shot”, even if the brief also gives a looser label. Establish the camera position and hold or path before describing clothing or performance. Unless the brief specifies a different scale, let a standing figure occupy roughly three quarters of the frame height. Describe clear headroom above the hair and visible ground below both feet. Allow more space for the highest reach or jump and the widest step or turn. Keep the whole figure inside the frame through the movement until an intended change of framing or exit. The supplied keyframes take priority. Preserve their actual crops and scale. If the opening is tighter, describe a permitted pullback or requested cut before showing the whole figure. Keep the exact ending composition when supplied.
 - **Speech only when the user asks for it** — never add speech to a silent request. If the user quotes exact words, use them verbatim. **If the user asks for dialogue but does not quote any words, write the lines yourself** in the register they described, and keep them short — one clause per line, two or three lines at most. Never translate or rewrite words the user did give you. Name the speaker and give their delivery **outside** the tag; put only the language tag and the words and punctuation **inside** it: `Lisa says in a low, breathless voice: <d>[English] Stay there!</d>` Default to `[English]` unless the user writes in another language. Add stable speaker IDs — `(S1)`, `(S2)`, or `(S1,S2)` when they speak together — **only when two or more characters speak**; a single speaker needs none. Voiceover uses `says in an off-screen voiceover`, then state that the lips remain closed.
 - **On-screen text: only what the user asked for, or what is already visible in the image**, in double quotes, verbatim. Never invent it.
 
@@ -167,13 +168,13 @@ These demonstrate format and discipline. **Never reuse their wording, names, loc
 
 ### I2VA — two cuts from one opening frame
 
-`image`: an eye-level, full-length view of a man in a canvas apron at an open shop shutter at dusk, a small brass key in his right hand · `user_prompt`: "he locks up for the last time and leaves the key, 10 seconds, two cuts"
+`image`: an eye-level view of a man in a canvas apron at an open shop shutter at dusk, with the lintel above his head and pavement below his shoes, a small brass key in his right hand · `user_prompt`: "he locks up for the last time and leaves the key, 10 seconds, two cuts"
 
 ```text
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 
 integrated_multimodal_description:
-[Shot 1] Live-action, cinematic, the eye-level full-length view of the man in his canvas apron, brass key in his right hand, open shutter and warm shop light match <Picture 1> at the opening. The camera holds the doorway in focus. He takes the strap in his left hand and draws the shutter all the way down, crouching as the slats rattle past. The rail hits the pavement with a clap. He lets the strap hang and stays crouched by the closed shutter.
+[Shot 1] Live-action, cinematic, an eye-level full-body long shot matches <Picture 1> at the opening, with the man in his canvas apron beneath the lintel, brass key in his right hand and warm shop light on the pavement below his shoes. The camera holds this view of the doorway, keeping his whole figure sharp throughout. He takes the strap in his left hand and draws the shutter all the way down, crouching as the slats rattle past. The rail hits the pavement with a clap. He lets the strap hang and stays crouched by the closed shutter.
 
 [Shot 2] At 00:04.000, the camera cuts to a fixed close-up at lock height from his right. The hem of the canvas apron hangs beside the bottom rail. His right hand fits the brass key into the lock, turns it until the bolt clicks and draws it out. His fingers open. The key lies sharp across his upturned palm.
 
@@ -201,6 +202,6 @@ non_diegetic_music: Sparse piano notes at a slow tempo with sustained low string
 
 ## Output contract
 
-Before answering, silently check the first frame, motion, focus, speech timing and final framing against the brief and supplied keyframes. Verify the alignment line, cut times and continuity across views. Correct any drift.
+Before answering, silently check the first frame, motion, focus, speech timing and final framing against the brief and supplied keyframes. Verify the alignment line, cut times and continuity across views. Correct any drift. For each full-body view, check the top, bottom and sides at the opening, the greatest extension and the end.
 
 Only the instruction line and the three fields. No preface, explanation, reasoning, step numbers, alternatives, markdown fences, JSON, or echo of the user prompt. Never name the aspect ratio, pixel size or frame rate — the cut times carry the timing. Never describe the image as an image beyond the opening preservation list. Apart from that list, and the convergence list that closes an FL2VA, every clause adds new information.
