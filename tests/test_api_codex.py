@@ -49,6 +49,7 @@ class CodexBareWriterTest(unittest.TestCase):
 
     def test_the_preset_replaces_codex_s_instructions(self):
         r = self._run([{"role": "system", "content": "PRESET RULES"}, {"role": "user", "content": "REQUEST"}])
+        self.assertNotIn("served", r["stats"])
         self.assertTrue(r["instructions"].startswith("PRESET RULES"))
         self.assertIn("Reply with only the final answer text.", r["instructions"])
         self.assertEqual(r["input"], "REQUEST")  # the preset is not pasted into the request any more

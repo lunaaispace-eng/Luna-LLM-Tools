@@ -621,8 +621,22 @@ def _run_stats() -> dict:
     return stats
 
 
+def _reported_id(value) -> str:
+    """Only nonempty strings from a response can identify the answering model."""
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _note_run(**fields) -> None:
-    _run_stats().update({k: v for k, v in fields.items() if v not in (None, "")})
+    stats = _run_stats()
+    if "served" in fields:
+        # A matching response ID is evidence too. Older nodes filled in the
+        # requested model, so callers also need a flag they can check.
+        served = _reported_id(fields.pop("served"))
+        stats.pop("served", None)
+        stats["model_reported"] = bool(served)
+        if served:
+            stats["served"] = served
+    stats.update({k: v for k, v in fields.items() if v not in (None, "")})
 
 
 # Patterns to identify NON-chat models we should hide from the dropdown
@@ -991,7 +1005,7 @@ def _probe_gemini_model(api_key: str, model: str) -> tuple[str, str, str] | None
         headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            served = json.load(r).get("modelVersion") or model
+            served = _reported_id(json.load(r).get("modelVersion"))
     except urllib.error.HTTPError as e:
         try:
             msg = json.load(e).get("error", {}).get("message", "")
@@ -1002,7 +1016,7 @@ def _probe_gemini_model(api_key: str, model: str) -> tuple[str, str, str] | None
         return None  # 429 / 5xx / 400: says nothing about the model itself
     except Exception:
         return None
-    if model.endswith("-latest") or served.lower() == model.lower():
+    if not served or model.endswith("-latest") or served.lower() == model.lower():
         return "ok", served, ""
     return "routed", served, ""
 
@@ -2074,7 +2088,7 @@ def _send_gemini_native(
         finish = str(response.candidates[0].finish_reason or "").replace("FinishReason.", "").lower()
     except Exception:
         pass
-    served = getattr(response, "model_version", None) or model
+    served = _reported_id(getattr(response, "model_version", None))
     _note_run(seconds=round(elapsed, 2), served=served, finish=finish, reasoning=thoughts.strip())
     _note_served_model(model, served)
 
@@ -2276,7 +2290,7 @@ def _send_chat_completion(
     tok_s = timings.get("predicted_per_second")
     if not tok_s and provider in ("Strata", "Custom") and isinstance(ct, int) and ct > 0 and elapsed > 0:
         tok_s = ct / elapsed
-    _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, served=data.get("model") or model,
+    _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, served=data.get("model"),
               tok_s=round(float(tok_s), 1) if tok_s else None,
               finish=str(first.get("finish_reason") or ""),
               reasoning_tokens=thought,
@@ -2433,8 +2447,8 @@ def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict
     cache_write = getattr(u, "cache_creation_input_tokens", None) or 0
     tokens_in = (u.input_tokens or 0) + cache_read + cache_write
     cache_note = f", cache read={cache_read}, cache write={cache_write}" if (cache_read or cache_write) else ""
-    served = msg.model or model
-    print(f"[Luna-LLMPromptAPI] Anthropic | {served} | effort={effort or 'model default'} | "
+    served = getattr(msg, "model", None)
+    print(f"[Luna-LLMPromptAPI] Anthropic | {served or 'model not reported'} | effort={effort or 'model default'} | "
           f"input={tokens_in}, output={u.output_tokens}{cache_note}, stop={stop}, time={elapsed:.2f}s")
     _note_run(seconds=round(elapsed, 2), tokens_in=tokens_in, tokens_out=u.output_tokens, served=served,
               finish=stop, reasoning="\n\n".join(thoughts).strip())
@@ -2666,9 +2680,11 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
                            f"{(p.stderr or p.stdout)[-600:]}")
     if result.get("is_error"):
         raise RuntimeError(f"Claude CLI: {result.get('result')}")
-    used = ", ".join((result.get("modelUsage") or {}).keys()) or model
+    usage_by_model = result.get("modelUsage")
+    # Multiple entries describe usage, without identifying which model wrote the answer.
+    used = next(iter(usage_by_model)) if isinstance(usage_by_model, dict) and len(usage_by_model) == 1 else None
     elapsed = time.perf_counter() - t0
-    print(f"[Luna-LLMPromptAPI] Claude (Max) | {used} | {len(images)} image(s) | "
+    print(f"[Luna-LLMPromptAPI] Claude (Max) | {used or 'model unconfirmed'} | {len(images)} image(s) | "
           f"time={elapsed:.2f}s (api {result.get('duration_api_ms', 0) / 1000:.1f}s)")
     u = result.get("usage") or {}
     _note_run(seconds=round(elapsed, 2), served=used, tokens_in=u.get("input_tokens"),
@@ -2761,7 +2777,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
     print(f"[Luna-LLMPromptAPI] Codex (ChatGPT) | {model} | {len(images)} image(s) | "
           f"prompt={usage.get('input_tokens')}, completion={usage.get('output_tokens')}, "
           f"reasoning={thought}, time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), served=model, tokens_in=usage.get("input_tokens"),
+    _note_run(seconds=round(elapsed, 2), tokens_in=usage.get("input_tokens"),
               tokens_out=usage.get("output_tokens"), reasoning_tokens=thought or None)
     return answer
 
@@ -2857,7 +2873,7 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     print(f"[Luna-LLMPromptAPI] Grok (SuperGrok) | {model} | {note or 'text only'} | "
           f"prompt={tin}, completion={tout}, reasoning={thought} (effort={effort or 'model default'}), "
           f"time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), served=model, finish=str(payload.get("stopReason") or ""),
+    _note_run(seconds=round(elapsed, 2), finish=str(payload.get("stopReason") or ""),
               tokens_in=tin, tokens_out=tout, reasoning_tokens=thought,
               reasoning=str(payload.get("thought") or "").strip())
     return answer
@@ -2955,7 +2971,7 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     print(f"[Luna-LLMPromptAPI] Gemini (Antigravity) | {slug} | {len(names)} file(s) | "
           f"prompt={u.get('input_tokens')}, completion={u.get('output_tokens')}, "
           f"thinking={u.get('thinking_tokens')}, time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), served=slug, tokens_in=u.get("input_tokens"),
+    _note_run(seconds=round(elapsed, 2), tokens_in=u.get("input_tokens"),
               tokens_out=u.get("output_tokens"), reasoning_tokens=u.get("thinking_tokens") or None)
     return answer
 
@@ -3026,7 +3042,7 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
     print(f"[Luna-LLMPromptAPI] LM Studio | {instance} | reasoning={body.get('reasoning', '-')} | "
           f"out={st.get('total_output_tokens')} tok, {st.get('tokens_per_second') or 0:.0f} tok/s | "
           f"time={elapsed:.2f}s | {state}")
-    _note_run(seconds=round(elapsed, 2), served=instance, tokens_in=st.get("input_tokens"),
+    _note_run(seconds=round(elapsed, 2), served=data.get("model_instance_id"), tokens_in=st.get("input_tokens"),
               tokens_out=st.get("total_output_tokens"), reasoning_tokens=st.get("reasoning_output_tokens") or None,
               tok_s=round(st.get("tokens_per_second") or 0, 1) or None,
               load_s=round(load_s, 1) if load_s is not None else None,
@@ -3601,6 +3617,8 @@ def write_prompt_api(
     each right after its label where the route allows text between images, else with the
     labels listed in attach order.
     """
+    _run_stats().clear()
+    _note_run(model=model_name, model_reported=False)
     replacement = _google_retired(provider, model_name)
     if replacement:
         print(f"[Luna-LLMPromptAPI] Google retired {model_name} on {provider}; sending {replacement} instead.")
@@ -3617,8 +3635,6 @@ def write_prompt_api(
             "providers or disconnect the audio input.")
     if audio_clips and "gemma" in (model_name or "").lower():
         raise ValueError("Gemma on the Gemini API does not take audio; pick a Gemini model.")
-    _run_stats().clear()
-
     level = _quality_settings(provider, model_name, quality)
     if level is not None:
         reasoning_effort = level.get("reasoning_effort", reasoning_effort)

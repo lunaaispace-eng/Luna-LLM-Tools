@@ -191,6 +191,7 @@ class GrokTest(unittest.TestCase):
         self.assertEqual(r["timeout"], 700.0)
         self.assertEqual(r["answer"], "ANSWER")
         s = r["stats"]
+        self.assertNotIn("served", s)
         self.assertEqual((s["tokens_in"], s["tokens_out"], s["reasoning_tokens"], s["reasoning"]), (487, 30, 100, "hm"))
 
     def test_cli_level_the_model_has(self):

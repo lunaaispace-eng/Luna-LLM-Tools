@@ -62,6 +62,12 @@ class ApiModelsTest(unittest.TestCase):
         self.assertEqual(data["gemini-flash-latest"]["status"], "ok")  # aliases are meant to move
         self.assertNotIn("gemini-3.6-flash", data)  # a 500 says nothing about the model
 
+    def test_success_without_model_version_does_not_invent_a_served_id(self):
+        self._check({"gemini-3.8-flash": None})
+        entry = self.mod._check_load()["gemini-3.8-flash"]
+        self.assertEqual(entry["status"], "ok")
+        self.assertEqual(entry["served"], "")
+
     def test_fresh_checks_are_not_repeated(self):
         self._check({"gemini-3.8-flash": "gemini-3.8-flash"})
         self.assertEqual(self._check({"gemini-3.8-flash": 404}, force=False), 0)
