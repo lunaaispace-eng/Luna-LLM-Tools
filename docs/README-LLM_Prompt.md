@@ -200,7 +200,7 @@ validate
 
 - `vision_mp` downscales input images to at most that many megapixels before encoding (2.0 is the default and the most, 0
   means 2.0; about 2000 tokens
-  per image on Qwen VL; 0 = full size).
+  per image on Qwen VL).
 - `validate = h3` checks MiniMax H3 prompt format and reports on `log`.
 
 - `mtp_draft_tokens` turns on MTP (multi-token prediction): the model's own MTP heads guess 2-3 tokens ahead and the
