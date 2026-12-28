@@ -75,8 +75,6 @@ class AnthropicProviderTest(unittest.TestCase):
         self.assertEqual(listed, self.mod.PROVIDERS[A]["fallback_models"])
         face = (ROOT / "web" / "llm_prompt_api_face.js").read_text(encoding="utf-8")
         self.assertIn('"Anthropic": ["Claude API", "anthropic"]', face)
-        uses = re.search(r"reasoning_effort: \[([^\]]*)\]", face).group(1)
-        self.assertIn('"anthropic"', uses)
 
     def test_the_live_list_keeps_the_claude_5_family(self):
         fake = _FakeClient(models=["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-8",
@@ -259,11 +257,11 @@ class AnthropicProviderTest(unittest.TestCase):
             self.mod.write_prompt_api(provider=A, model_name="claude-opus-5-5", user_prompt="x", audio=audio)
         self.assertFalse(self.mod._api_takes_audio(A, "claude-opus-5-5"))
 
-    def test_the_face_shows_vision_effort_and_credit(self):
+    def test_the_face_shows_vision_and_credit(self):
         with mock.patch.object(self.mod, "_resolve_api_key", return_value="k"):
             info = self.mod._model_info(A, "claude-opus-5-5")
-        self.assertEqual([b[0] for b in info["badges"]], ["vision", "effort", "API credit"])
-        self.assertEqual(info["levels"], {"fast": "low", "normal": "medium", "quality": "high", "ultra": "xhigh"})
+        self.assertEqual([b[0] for b in info["badges"]], ["vision", "API credit"])
+        self.assertEqual(info["thinking"], {"options": ["low", "medium", "high", "xhigh"], "recommended": "medium"})
         self.assertFalse(info["audio"])
 
 

@@ -278,6 +278,41 @@ class NodeTests(Base):
         self.assertEqual(self.run_node()[0], "medium")
 
 
+class FaceTests(Base):
+    """/llm_prompt_api/model_info, from which the node's face draws the Thinking row and its line."""
+
+    def info(self, provider, model, own=False):
+        with mock.patch.object(self.mod, "_provider_status", return_value={"ok": True, "text": ""}), \
+                mock.patch.object(self.mod, "_resolve_api_key", return_value="k"):
+            return self.mod._model_info(provider, model, own_sampling=own)
+
+    def test_the_face_shows_what_the_run_sends(self):
+        for provider in AgreementTests.LEVEL:
+            for model in self.mod.PROVIDERS[provider]["fallback_models"]:
+                info = self.info(provider, model)
+                self.assertEqual(set(info["sent"]), {"recommended", "on", *self.rules.LEVELS})
+                for chosen in ("recommended", *info["thinking"]["options"], "xhigh", "off"):
+                    with self.subTest(provider=provider, model=model, chosen=chosen):
+                        self.write(provider, model, thinking=chosen)
+                        self.assertEqual(info["sent"][chosen], self.stats["sent"])
+
+    def test_only_the_model_s_own_levels(self):
+        info = self.info("Grok (xAI)", "grok-4.5")
+        self.assertEqual(info["thinking"], {"options": ["low", "medium", "high"], "recommended": "low"})
+        self.assertIn("not on this model", info["sent"]["xhigh"]["note"])
+        self.assertEqual(self.info("Claude (Max)", "claude-haiku-4-5")["thinking"], {"options": [], "recommended": ""})
+        for gone in ("levels", "sampling"):
+            self.assertNotIn(gone, info)
+
+    def test_own_sampling_shows_where_the_maker_takes_it(self):
+        info = self.info("Grok (xAI)", "grok-4.7", own=True)
+        self.assertTrue(info["takes_sampling"])
+        self.assertEqual(info["sent"]["low"]["sampling"], "your own")
+        info = self.info("Gemini", "gemini-4-neon", own=True)
+        self.assertFalse(info["takes_sampling"])
+        self.assertEqual(info["sent"]["low"]["sampling"], "the maker's own")
+
+
 class AgreementTests(Base):
     """The record of a run, the console and the request name the same level."""
 

@@ -512,7 +512,6 @@ def _wait(provider: str, timeout: float) -> float:
 
 # Claude models by what else they take (claude-api skill, 2026-12): adaptive thinking with a readable summary on the 5
 # family, server-side refusal fallbacks ("default" routing) on the models the API offers them.
-_ANTHROPIC_EFFORT_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[5-8]|sonnet-4-6)")
 _ANTHROPIC_ADAPTIVE_RE = re.compile(r"^claude-(fable|mythos|opus-[5-9]|sonnet-[5-9]|haiku-[5-9])")
 _ANTHROPIC_FALLBACK_RE = re.compile(r"^claude-(fable-5-[12]|mythos-5-[12]|opus-5|sonnet-5-[56])")
 _ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -1250,7 +1249,8 @@ try:
         q = request.query
         try:
             info = await asyncio.get_running_loop().run_in_executor(
-                None, _model_info, q.get("provider", ""), q.get("model", ""), q.get("server_url", ""))
+                None, _model_info, q.get("provider", ""), q.get("model", ""), q.get("server_url", ""),
+                q.get("own") == "1")
         except Exception as exc:
             info = {"error": str(exc)}
         return _aiohttp_web.json_response(info)
@@ -1259,9 +1259,8 @@ except Exception as _route_exc:  # pragma: no cover — server unavailable at im
 
 
 # ---------------------------------------------------------------------------
-# Node face data: provider status dots, model badges, the quality cards'
-# labels. One source of truth with the run (_quality_settings), so a card
-# never promises a level the run would not send.
+# Node face data: provider status dots, model badges, the Thinking row. One
+# source of truth with the run (writer_rules).
 # ---------------------------------------------------------------------------
 
 _STATUS_CACHE: dict[str, tuple[float, dict]] = {}
@@ -1309,7 +1308,9 @@ def _provider_status(provider: str, server_url: str = "") -> dict:
     return st
 
 
-def _model_info(provider: str, model: str, server_url: str = "") -> dict:
+def _model_info(provider: str, model: str, server_url: str = "", own_sampling: bool = False) -> dict:
+    """What the node's face shows for a model. `thinking` and `sent` come from writer_rules, as the run's do, so the
+    face never promises what the run would not send. own_sampling: automatic is off on the node."""
     cfg = PROVIDERS.get(provider) or {}
     proto = cfg.get("native_protocol", "")
     name = (model or "").lower()
@@ -1329,60 +1330,49 @@ def _model_info(provider: str, model: str, server_url: str = "") -> dict:
                   "reasoning": (caps.get("reasoning") or {}).get("allowed_options") or []}
             if caps.get("vision"):
                 badges.append(["vision", ""])
-            if lm["reasoning"]:
-                badges.append(["reasoning " + " / ".join(lm["reasoning"]), "a"])
     elif proto == "strata":
-        badges.append(["reasoning off / low / high / xhigh", "a"])
         if _strata_own_alive() and _STRATA["profile"] == model:
             badges.append(["loaded", ""])
         badges.append(["local", "b"])
     elif proto == "gemini":
         if "gemma" in name:
-            badges += [["vision", ""], ["no thinking control", "off"]]
+            badges += [["vision", ""]]
         elif cfg.get("vertex"):  # no Files API on Vertex: video goes as sampled frames
-            badges += [["vision", ""], ["audio", ""], ["thinking levels", "a"]]
+            badges += [["vision", ""], ["audio", ""]]
         else:
-            badges += [["vision", ""], ["video + audio", ""], ["thinking levels", "a"]]
+            badges += [["vision", ""], ["video + audio", ""]]
     elif proto == "agy_cli":
         badges += [["vision", ""], ["audio", ""], ["subscription", "b"]]
     elif proto.endswith("_cli"):
         badges += [["vision", ""], ["subscription", "b"]]
     elif provider in ("Grok (xAI)", "OpenAI"):
-        badges += [["vision", ""], ["reasoning effort", "a"]]
-    elif proto == "anthropic":
         badges.append(["vision", ""])
-        if _ANTHROPIC_EFFORT_RE.match(name):
-            badges.append(["effort", "a"])
-        badges.append(["API credit", "b"])
+    elif proto == "anthropic":
+        badges += [["vision", ""], ["API credit", "b"]]
 
-    # Card labels: what each level sends for this model.
-    levels: dict[str, str] = {}
-    for q in ("fast", "normal", "quality", "ultra"):
-        s = _quality_settings(provider, model, q) or {}
-        v = s.get("reasoning_effort") or s.get("gemini_thinking_level") or ""
-        if proto == "lmstudio" and v and lm.get("reasoning"):
-            opts = lm["reasoning"]
-            v = v if v in opts else ("on" if v != "off" and "on" in opts else v)
-        levels[q] = v
-    # What Auto sends at each level, and at custom for each reasoning choice, for the panel's dimmed sliders:
-    # {key: {"text": values, "pictures": values}}, key = a level or "custom:<reasoning_effort>". Local routes only.
+    profile = _strata_profile_cfg(model) if proto == "strata" else None
+    reasoning = _lm_reasoning(m) if proto == "lmstudio" else None
+    have = rules.thinking(provider, model, profile=profile, reasoning=reasoning)
+    chosen = (rules.RECOMMENDED, rules.ON, *rules.LEVELS)
+    # The model card's sampling at each level, for the panel's dimmed sliders. Local routes only.
     sampling: dict = {}
     if proto in ("lmstudio", "strata"):
-        rec = m if proto == "lmstudio" and m else ({} if proto == "lmstudio" else None)
-        keys = [(q, (_quality_settings(provider, model, q) or {}).get("reasoning_effort", ""))
-                for q in ("fast", "normal", "quality", "ultra")]
-        keys += [(f"custom:{e}", e) for e in ("none", "low", "medium", "high", "xhigh", "default")]
-        for key, effort in keys:
-            text = _auto_sampling(provider, model, effort, server_url, pictures=False, lmstudio_record=rec)
-            if text is None:
-                sampling = {}
-                break
-            sampling[key] = {"text": text, "pictures": _auto_sampling(provider, model, effort, server_url,
-                                                                      pictures=True, lmstudio_record=rec)}
+        rec = (m or {}) if proto == "lmstudio" else None
+        for c in chosen:
+            effort = rules.wire(provider, model, rules.resolve(have, c)[0]).get("reasoning_effort", "default")
+            text, pictures = (_auto_sampling(provider, model, effort, server_url, pictures=p, lmstudio_record=rec)
+                              for p in (False, True))
+            if text:
+                sampling[c] = {"text": text, "pictures": pictures}
+    card = bool(sampling) or (not own_sampling and bool(_auto_sampling(provider, model, "", server_url, lmstudio_record={})))
+    sent = {c: rules.sent(provider, model, c, own_sampling=own_sampling, card=card and not own_sampling, profile=profile,
+                          reasoning=reasoning) for c in chosen}
     hidden = _gemini_hidden_models() if provider == "Gemini" else {}
     return {"provider": provider, "model": model, "status": _provider_status(provider, server_url),
             "providers": {p: _provider_status(p, server_url if p == provider else "")["ok"] for p in PROVIDERS},
-            "badges": badges, "lmstudio": lm, "levels": levels, "sampling": sampling,
+            "badges": badges, "lmstudio": lm, **({"sampling": sampling} if sampling else {}),
+            "thinking": {"options": list(have.options), "recommended": have.recommended}, "sent": sent,
+            "takes_sampling": rules.takes_sampling(provider, model),
             "audio": proto in AUDIO_PROTOCOLS and "gemma" not in name,
             "hidden_count": len(hidden)}
 
@@ -3559,15 +3549,14 @@ def write_prompt_api(
     # The level: one answer for the request, the console, the node face and Luna Director.
     profile, lm_record = _local_facts(provider, model_name, server_url)
     have = rules.thinking(provider, model_name, profile=profile, reasoning=_lm_reasoning(lm_record))
-    if thinking is not None:
-        level, note = rules.resolve(have, thinking)
-    else:
+    chosen = thinking
+    if thinking is None:
         by_quality = _quality_settings(provider, model_name, quality)
         if by_quality is not None:
             reasoning_effort = by_quality.get("reasoning_effort", reasoning_effort)
             gemini_thinking_level = by_quality.get("gemini_thinking_level", gemini_thinking_level)
         chosen = _old_choice(provider, reasoning_effort, gemini_thinking_level)
-        level, note = rules.resolve(have, chosen) if chosen else ("", "")
+    level = rules.resolve(have, chosen)[0] if chosen or thinking is not None else ""
     goes = rules.wire(provider, model_name, level)
     reasoning_effort = goes.get("reasoning_effort", "default")
     gemini_thinking_level = goes.get("gemini_thinking_level", "default")
@@ -3583,9 +3572,8 @@ def write_prompt_api(
         # min_p / repetition_penalty: only LM Studio and Strata take them, so only their senders read them.
         min_p = card.get("min_p", min_p)
         repeat_penalty = card.get("repetition_penalty", repeat_penalty)
-    sent = rules.sent(provider, model_name, level, reply=int(max_tokens), own_sampling=own, card=bool(card),
+    sent = rules.sent(provider, model_name, chosen, reply=int(max_tokens), own_sampling=own, card=bool(card),
                       profile=profile, reasoning=_lm_reasoning(lm_record))
-    sent["note"] = note and (rules.sent(provider, model_name, thinking, profile=profile)["note"] or note)
     if not level and have.options:
         sent["thinking"] = "the maker's own"
     _note_run(sent=sent, level=sent["thinking"], quality=(quality or "custom").lower())
