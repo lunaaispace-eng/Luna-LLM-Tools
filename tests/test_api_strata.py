@@ -319,8 +319,9 @@ class StrataPayloadTest(StrataBase):
                                     "repetition_penalty"))
 
     def test_recommended_is_the_profile_s_own_level(self):
-        self.write(thinking="recommended")
+        self.write(thinking="recommended", frequency_penalty=0.9)
         self.assertEqual((self.server.chat()["reasoning_effort"], self.server.chat()["max_tokens"]), ("high", 8192))
+        self.assertEqual(self.server.chat()["frequency_penalty"], 0.0, "automatic: no value set by hand goes along")
         self.assertEqual(self.mod._run_stats()["sent"]["sampling"], "the model card's")
         self.server.chats.clear()
         self.write(model=GLIMMER, thinking="recommended")

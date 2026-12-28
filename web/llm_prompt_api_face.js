@@ -15,7 +15,7 @@
 // not send. One Thinking row in place of the quality cards: 2026-12-28.
 
 import { app } from "/scripts/app.js";
-import { legacyThinking } from "./llm_prompt_api_legacy.mjs";
+import { legacyThinking, wasSaved } from "./llm_prompt_api_legacy.mjs";
 import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=9";
 
 const NODE = "Luna-LLMPromptAPI";
@@ -580,7 +580,7 @@ const PANEL_API = {
     title: "Settings",
     sections: SECTIONS,
     levelOwned: new Set(),
-    autoOwned: new Set(["temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty"]),
+    autoOwned: new Set(SAMPLING.slice(1)),
     rowVisible(n, name) {
         const k = kindOf(provOf(n));
         if (SAMPLING.includes(name) && !LOCAL.includes(k) && !(ownSampling(n) && infoOf(n)?.takes_sampling)) return false;
@@ -752,23 +752,14 @@ function repairOldLayout(node, values) {
     return true;
 }
 
-// Was a value stored for this widget? Saved values are positional, a newer ComfyUI also stores them by name.
-function wasSaved(node, info, name) {
-    const named = info?.widgets_values_named;
-    if (named && typeof named === "object") return name in named;
-    const serial = node.widgets.filter((x) => x.serialize !== false && x.options?.serialize !== false);
-    const idx = serial.findIndex((x) => x.name === name);
-    return Array.isArray(info?.widgets_values) && info.widgets_values.length > idx;
-}
-
 // A workflow saved before the Thinking control (2026-12-28) keeps the level it was set to; "fast", which was the
 // default, becomes the recommended one. A node saved before the quality cards has no quality either.
 function takeOverThinking(node, info) {
     const w = widget(node, "thinking");
-    if (!w || wasSaved(node, info, "thinking")) return;
+    if (!w || wasSaved(node.widgets, info, "thinking")) return;
     const saved = { reasoning_effort: widget(node, "reasoning_effort")?.value,
         gemini_thinking_level: widget(node, "gemini_thinking_level")?.value };
-    if (wasSaved(node, info, "quality")) saved.quality = widget(node, "quality")?.value;
+    if (wasSaved(node.widgets, info, "quality")) saved.quality = widget(node, "quality")?.value;
     w.value = legacyThinking(provOf(node), modelOf(node), saved);
 }
 

@@ -22,6 +22,16 @@ function cardLevels(provider, model) {
     return SENT[provider];
 }
 
+// Was a value stored for this widget? widgets_values is positional over every widget that serializes; only the widget's
+// own `serialize` counts ("control after generate" is stored although its options say otherwise). A newer ComfyUI also
+// stores the values by name.
+export function wasSaved(widgets, info, name) {
+    const named = info?.widgets_values_named;
+    if (named && typeof named === "object") return name in named;
+    const at = widgets.filter((w) => w.serialize !== false).findIndex((w) => w.name === name);
+    return at >= 0 && Array.isArray(info?.widgets_values) && info.widgets_values.length > at;
+}
+
 export function legacyThinking(provider, model, saved) {
     const google = GOOGLE.has(provider);
     const unset = google ? "none" : "low";   // what the old setting held when nobody touched it

@@ -35,6 +35,23 @@ class LegacyThinkingTest(unittest.TestCase):
             with self.subTest(**case):
                 self.assertEqual(level, case["is"])
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_which_values_a_workflow_holds(self):
+        """widgets_values is positional and holds every widget but the face. "control after generate" is in it although
+        its options say serialize: false (seen in ComfyUI 0.50.0, 2026-12-28)."""
+        module = (HERE.parent / "web" / "llm_prompt_api_legacy.mjs").as_uri()
+        script = (f"import {{ wasSaved }} from {json.dumps(module)};"
+                  "const w=[{name:'seed'},{name:'control_after_generate',options:{serialize:false}},{name:'quality'},"
+                  "{name:'thinking'},{name:'llm_api_face',serialize:false,options:{serialize:false}}];"
+                  "const has=(info)=>['quality','thinking'].map(n=>wasSaved(w,info,n));"
+                  "console.log(JSON.stringify([has({widgets_values:[1,'fixed','custom']}),"
+                  "has({widgets_values:[1,'fixed','custom','high']}),has({widgets_values:[1,'fixed']}),"
+                  "has({widgets_values:[1],widgets_values_named:{seed:1,quality:'fast'}}),has(undefined)]));")
+        done = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [[True, False], [True, True], [False, False], [True, False],
+                                                   [False, False]])
+
 
 if __name__ == "__main__":
     unittest.main()

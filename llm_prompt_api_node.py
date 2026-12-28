@@ -3568,7 +3568,7 @@ def write_prompt_api(
     own = not auto_settings and rules.takes_sampling(provider, model_name)
     if card:
         temperature, top_p, top_k = card["temperature"], card["top_p"], card["top_k"]
-        presence_penalty = card["presence_penalty"]
+        presence_penalty, frequency_penalty = card["presence_penalty"], 0.0
         # min_p / repetition_penalty: only LM Studio and Strata take them, so only their senders read them.
         min_p = card.get("min_p", min_p)
         repeat_penalty = card.get("repetition_penalty", repeat_penalty)
