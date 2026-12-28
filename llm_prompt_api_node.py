@@ -518,21 +518,12 @@ _ANTHROPIC_FALLBACK_RE = re.compile(r"^claude-(fable-5-[12]|mythos-5-[12]|opus-5
 _ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
-# Strata's Qwen4 template takes off / low / high / xhigh and raises on anything else (serve/qwen4_dialect.py, 0.2.29:
-# "medium" is sent as "high"; none / off is thinking off). The node sends Strata's own word, so the log says what ran.
-_STRATA_EFFORT = {"none": "off", "off": "off", "minimal": "off", "low": "low", "medium": "high", "high": "high",
-                  "xhigh": "xhigh"}
-# Thinking budget per level (the user, 2026-12-12), sent as reasoning_budget_tokens: Strata closes the thinking there.
-# Its max_tokens counts the thinking too, so the request's max_tokens is the widget's plus the budget.
-_STRATA_THINK_BUDGET = {"low": 2048, "high": 4096, "xhigh": 8192}
-
-
+# Strata's own words for the levels (serve/qwen4_dialect.py, strata_control/glimmer_family.py): "off", and for Qwen4
+# medium is high. The node sends Strata's word, so the log says what ran.
 def _strata_effort(model: str, effort: str) -> str | None:
-    """Strata's word for the node's reasoning_effort; None = "default", which sends nothing (the profile's level)."""
-    e = (effort or "").lower()
-    if not e or e == "default":
-        return None
-    return _STRATA_EFFORT.get(e)
+    """Strata's word for an effort on this profile; None = "default", which sends nothing (the profile's level)."""
+    word = _effort_for("Strata", model, {"off": "none", "minimal": "low"}.get((effort or "").lower(), effort))
+    return "off" if word == "none" else word
 
 
 def _request_quality_settings(provider: str, model_name: str, quality: str) -> dict | None:
@@ -3298,13 +3289,13 @@ def _send_strata(base_url: str, model: str, messages: list[dict], sampling: dict
     batch frees the card), and also when the write fails; a server the node did not start is never stopped."""
     base = _strata_base(base_url)
     up = _strata_ensure(model, base)
-    effort = _strata_effort(model, reasoning_effort)
-    budget = _STRATA_THINK_BUDGET.get(effort or "")
+    effort, profile = _strata_effort(model, reasoning_effort), _strata_profile_cfg(model)
+    budget = rules.strata_budget(model, effort or "", profile)  # Strata closes Qwen4's thinking there
     sampling = dict(sampling)
-    extra: dict[str, Any] = {}
-    if budget:
-        extra["reasoning_budget_tokens"] = budget
-        sampling["max_tokens"] = int(sampling.get("max_tokens") or 4096) + budget
+    extra: dict[str, Any] = {"reasoning_budget_tokens": budget} if budget else {}
+    # Its max_tokens counts the thinking too.
+    sampling["max_tokens"] = rules.reply_limit("Strata", model, effort or "", int(sampling.get("max_tokens") or 4096),
+                                               profile=profile)
     unloaded = False
     try:
         raw = _send_chat_completion(

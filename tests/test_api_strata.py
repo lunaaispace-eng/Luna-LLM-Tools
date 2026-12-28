@@ -19,6 +19,8 @@ import _comfy
 UD = "qwen4-35b-a3b-ud-q4_k_xl"
 ISTA = "qwen4-35b-a3b-gsq-rco-iq3_xxs"
 BROKEN = "qwen4-broken"
+GLIMMER = "glimmer-ud-q4_k_xl"
+PLAIN = "nemochonk-95b"
 REPLY = "[POSITIVE]\nA roof at dusk\n[NEGATIVE]\nblur"
 
 
@@ -124,12 +126,12 @@ class StrataBase(unittest.TestCase):
         self.cli.write_text("@echo off\n", encoding="utf-8")
         gone = str(self.tmp / "gone")
 
-        def profile(name, args):
+        def profile(name, args, **own):
             cfg = {"exe": "component:strata-q4-lite", "args": args, "cwd": gone + "\\control",
                    "tokenizer": str(models / "pack" / "tokenizer"), "model_name": name, "arch": "qwen4exp_q4_lite",
                    "log": str(self.home / f"strata-{name}.log"), "port": 8080, "effort": "high", "thinking": "on",
                    "own_gguf_dir": str(models),
-                   "vision": {"exe": gone + "\\strata-vision.exe", "mmproj": str(models / "mmproj-BF16.gguf")}}
+                   "vision": {"exe": gone + "\\strata-vision.exe", "mmproj": str(models / "mmproj-BF16.gguf")}, **own}
             (self.home / f"strata-{name}.json").write_text(json.dumps(cfg, indent=1), encoding="utf-8")
             return cfg
         good = ["--pack", str(models / "pack"), "--native", str(models / "trunk40.gguf"),
@@ -137,6 +139,8 @@ class StrataBase(unittest.TestCase):
         profile(UD, good)
         profile(ISTA, good)
         profile(BROKEN, good + ["--expert-profile", str(models / "not-prepared" / "expert-profile.bin")])
+        profile(GLIMMER, good, arch="muse-glimmer", family="glimmer", reasoning_effort="high", effort=None, thinking=None)
+        profile(PLAIN, good, arch="nemochonk")
         (self.home / f"strata-{UD}.json.bak").write_text("{}", encoding="utf-8")
 
         self.server = FakeStrata()
@@ -171,7 +175,7 @@ class StrataBase(unittest.TestCase):
 
 class StrataLoadUnloadTest(StrataBase):
     def test_profiles_are_the_model_list(self):
-        names = [UD, ISTA, BROKEN]
+        names = [UD, ISTA, BROKEN, GLIMMER, PLAIN]
         self.assertEqual(sorted(self.mod._strata_profiles()), sorted(names), ".json.bak is not a profile")
         self.mod._MODEL_LIST_CACHE_TS.clear()
         self.assertEqual(sorted(self.mod._get_models_for_provider("Strata")), sorted(names))
@@ -314,6 +318,35 @@ class StrataPayloadTest(StrataBase):
         return tuple(p[k] for k in ("temperature", "top_p", "top_k", "min_p", "presence_penalty",
                                     "repetition_penalty"))
 
+    def test_recommended_is_the_profile_s_own_level(self):
+        self.write(thinking="recommended")
+        self.assertEqual((self.server.chat()["reasoning_effort"], self.server.chat()["max_tokens"]), ("high", 8192))
+        self.assertEqual(self.mod._run_stats()["sent"]["sampling"], "the model card's")
+        self.server.chats.clear()
+        self.write(model=GLIMMER, thinking="recommended")
+        self.assertEqual(self.server.chat()["reasoning_effort"], "high")
+
+    def test_glimmer_gets_its_own_values(self):
+        for level, word in (("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("off", "low")):
+            with self.subTest(level=level):
+                self.server.chats.clear()
+                self.write(model=GLIMMER, thinking=level)
+                p = self.server.chat()
+                self.assertEqual((p["reasoning_effort"], p["max_tokens"]), (word, 32096))
+                self.assertNotIn("reasoning_budget_tokens", p)
+                self.assertEqual(self.sampling(p), (1.0, 0.95, 64, 0.0, 0.0, 1.0))
+                self.assertEqual(self.mod._run_stats()["level"], word)
+        self.assertIn("always thinks", self.mod._run_stats()["sent"]["note"])
+
+    def test_a_family_without_a_card_gets_no_sampling(self):
+        """Strata then uses the profile's values, else the model's own (serve/server_parts/http_api.py)."""
+        self.write(model=PLAIN, thinking="low")
+        p = self.server.chat()
+        self.assertFalse({"temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty"} & set(p))
+        self.server.chats.clear()
+        self.write(model=PLAIN, thinking="low", auto_settings=False, temperature=0.4)
+        self.assertEqual(self.server.chat()["temperature"], 0.4)
+
     def test_each_level_sends_its_effort_budget_and_the_card_s_sampling(self):
         for quality, effort, budget, values in (("fast", "off", None, self.PLAIN),
                                                 ("normal", "low", 2048, self.THINK),
@@ -384,7 +417,7 @@ class StrataFaceTest(StrataBase):
         with mock.patch.object(self.mod, "_strata_served", side_effect=AssertionError("no HTTP on the face")):
             info = self.mod._model_info("Strata", UD)
         self.assertTrue(info["status"]["ok"])
-        self.assertEqual(info["status"]["text"], "3 profiles")
+        self.assertEqual(info["status"]["text"], "5 profiles")
         self.assertEqual(info["levels"], {"fast": "off", "normal": "low", "quality": "high", "ultra": "xhigh"})
         self.assertIn(["reasoning off / low / high / xhigh", "a"], info["badges"])
 

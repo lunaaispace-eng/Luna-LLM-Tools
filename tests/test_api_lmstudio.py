@@ -89,6 +89,14 @@ class LMStudioTest(unittest.TestCase):
         self.assertEqual(fake.unloaded(), [])
         self.assertEqual(self.mod._run_stats()["model_state"], "loaded by this run, kept")
 
+    def test_recommended_is_thinking_off(self):
+        """The 8k context a model is loaded with has no room for long thinking."""
+        fake, _, _ = self._write("melody", thinking="recommended")
+        self.assertEqual(fake.chat()["reasoning"], "off")
+        self.assertEqual(self.mod._run_stats()["sent"]["thinking"], "off")
+        fake, _, _ = self._write("melody", thinking="high")
+        self.assertEqual((fake.chat()["reasoning"], self.mod._run_stats()["sent"]["thinking"]), ("on", "on"))
+
     def test_model_without_reasoning_gets_none(self):
         fake, _, _ = self._write("plain", quality="ultra")
         self.assertNotIn("reasoning", fake.chat())

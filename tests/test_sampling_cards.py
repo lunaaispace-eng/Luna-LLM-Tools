@@ -17,7 +17,8 @@ ON = {
 OFF = {k: (0.7, 0.8, 20, 0.0, 1.5, 1.0) for k in ON}
 OFF["unbound"] = (0.7, 0.95, 20, 0.0, 1.5, 1.0)
 ANY = {"gemma4": (1.0, 0.95, 64, 0.0, 0.0, 1.0), "orion": (0.9, 0.95, 64, 0.0, 0.0, 1.0),
-       "melody": (0.8, 0.95, 64, 0.03, 0.0, 1.0)}
+       "melody": (0.8, 0.95, 64, 0.03, 0.0, 1.0),
+       "glimmer": (1.0, 0.95, 64, 0.0, 0.0, 1.0)}   # Meta Muse-Glimmer 1.5 30B (Unsloth's page, 2026-12-28)
 VL = {True: (0.7, 0.8, 20, 0.0, 1.5, 1.0), False: (1.0, 1.0, 40, 0.0, 2.0, 1.0)}
 
 # (family string as the route builds it, family)
@@ -39,6 +40,7 @@ GGUF = [
     ("mradermacher/qwen3-vl-8b-instruct-c_abliterated-v3.q8_0.gguf qwen3vl", "vl"),
     ("nokeepai/qwen4-35b-a3b-unbound-iq4_xs-00001-of-00002.gguf qwen4exp", "unbound"),
     ("unsloth/qwen4-35b-a3b-ud-q4_k_xl-00001-of-00002.gguf qwen4exp", "qwen4"),
+    ("unsloth/muse-glimmer-1.5-30b-ud-q4_k_xl.gguf muse-glimmer", "glimmer"),
 ]
 # LM Studio records as /api/v1/models gives them (the fields the family name reads).
 LMS = [
@@ -94,7 +96,9 @@ class CardSamplingTest(unittest.TestCase):
     def test_strata_profiles(self):
         for name, fam in (("qwen4-35b-a3b-ud-q4_k_xl qwen4exp_q4_lite", "qwen4"),
                           ("qwen4-35b-a3b-gsq-rco-iq3_xxs qwen4exp_q4_lite", "qwen4"),
-                          ("qwen4-35b-a3b-custom-unbound-v1-3-iq4-xs qwen4exp_q4_lite", "unbound")):
+                          ("qwen4-35b-a3b-custom-unbound-v1-3-iq4-xs qwen4exp_q4_lite", "unbound"),
+                          ("glimmer-ud-q4_k_xl muse-glimmer", "glimmer"),
+                          ("glimmer-chips-ud-q4_k_xl muse-glimmer", "glimmer")):
             for thinking in (False, True):
                 with self.subTest(name=name, thinking=thinking):
                     self.assertEqual(self.got(name, thinking, False), card(fam, thinking, False))
@@ -109,7 +113,7 @@ class CardSamplingTest(unittest.TestCase):
         self.assertTrue(thinks(rec, "default"))       # nothing sent: the model's default (on) runs
         self.assertFalse(thinks({"capabilities": {}}, "low"))   # a model without reasoning never thinks
 
-    def test_unknown_family_keeps_the_sliders(self):
+    def test_an_unknown_family_has_no_card(self):
         self.assertIsNone(self.node._resolve_model_settings("llama-3.1-8b.gguf llama", thinking=True))
 
 

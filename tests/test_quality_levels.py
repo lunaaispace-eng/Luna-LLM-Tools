@@ -51,10 +51,15 @@ class QualityLevelTests(unittest.TestCase):
         self.assertEqual(load["mtp_draft_tokens"], 3)
         self.assertEqual(inv["temperature"], 0.5)  # sampling stays the user's
 
-    def test_custom_with_auto_keeps_old_behaviour(self):
+    def test_custom_with_auto_obeys_the_thinking_switch(self):
+        """Until 2026-12-28 automatic values switched thinking off here, whatever the switch showed."""
         load, inv = self.run_node(quality="custom", disable_thinking=False, mtp_draft_tokens=2)
-        self.assertTrue(inv["disable_thinking"])  # auto forces thinking off on custom
+        self.assertFalse(inv["disable_thinking"])
+        self.assertEqual((inv["temperature"], inv["top_p"]), (1.0, 0.95))  # the card's values for thinking
         self.assertEqual(load["mtp_draft_tokens"], 2)
+        _, inv = self.run_node(quality="custom", disable_thinking=True)
+        self.assertTrue(inv["disable_thinking"])
+        self.assertEqual(inv["temperature"], 0.7)
 
     def test_custom_without_auto_keeps_thinking_widget(self):
         _, inv = self.run_node(quality="custom", auto_settings=False, disable_thinking=False,

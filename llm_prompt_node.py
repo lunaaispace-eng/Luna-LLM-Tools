@@ -980,6 +980,7 @@ _QWEN_VL_TEXT = _sampling(1.0, 1.0, 40, 0.0, 2.0, 1.0)
 # google/gemma-4-*-it: one set for every use, thinking or not. Fine-tunes that state their own:
 _GEMMA4 = _sampling(1.0, 0.95, 64, 0.0, 0.0, 1.0)
 _ORION = _sampling(0.9, 0.95, 64, 0.0, 0.0, 1.0)              # TheDrummer/Orion-26B-A4B-v1.1: "low temp like 0.9"
+_GLIMMER = _sampling(1.0, 0.95, 64, 0.0, 0.0, 1.0)            # Meta Muse-Glimmer 1.5, thinking or not (2026-12-28)
 _MELODY = _sampling(0.8, 0.95, 64, 0.03, 0.0, 1.0)            # ReadyArt/Melody1437-26B-A4B-v2.0: 0.8 / 0.95 / min_p 0.03
 
 
@@ -1002,6 +1003,8 @@ def _resolve_model_settings(name_lower: str, thinking: bool = False, pictures: b
         return dict(_MELODY)
     if "gemma" in n or "goetia" in n:
         return dict(_GEMMA4)
+    if "glimmer" in n:
+        return dict(_GLIMMER)
     if "qwen" in n and re.search(r"[-_ .]vl\b|[-_ .]vl[-_ .]|qwen[\d.]*vl", n):
         return dict(_QWEN_VL_PICTURES if pictures else _QWEN_VL_TEXT)
     if "qwen4" in n:
@@ -2420,18 +2423,14 @@ class _LLMRunner:
         # values (e.g. Gemma running at temp 0.6 / min_p 0.05 instead of 1.0 / 0).
         # When auto_settings is ON we resolve the OFFICIAL settings for the model
         # family here and override the widgets — guaranteed correct every run.
-        # On "custom" it also forces thinking OFF (the node's behaviour before the
-        # quality levels); a level decides thinking itself and gets the family's
-        # thinking-mode sampling when thinking is on.
+        # Thinking stays as the level or, on "custom", the thinking switch says; the
+        # values are the card's for the mode that runs.
         # presence_penalty arrives from the widget; auto_settings may override it.
         if auto_settings:
-            thinking_on = level is not None and not disable_thinking
             resolved = _resolve_model_settings(
-                _gguf_family_name(model_name), thinking=thinking_on,
+                _gguf_family_name(model_name), thinking=not disable_thinking,
                 pictures=_gguf_pictures_sent(image, reference_image, refs) > 0)
             if resolved:
-                if level is None:
-                    disable_thinking = True
                 temperature = resolved["temperature"]
                 top_p = resolved["top_p"]
                 top_k = resolved["top_k"]
@@ -2795,12 +2794,12 @@ class LLMPromptNode(io.ComfyNode):
                                          "writes one (Prompt Architect (Negative), MOSS, SDXL, Pony, Illustrious). "
                                          "Any other preset gives an empty negative either way."),
                 io.Boolean.Input("auto_settings", default=True,
-                                 tooltip="Recommended ON. Auto-applies the best sampling for your model family "
-                                         "(Qwen / Gemma) and skips reasoning. OFF = control sampling yourself "
-                                         "in Advanced."),
+                                 tooltip="Recommended ON. Applies the model card's sampling for your model family "
+                                         "(Qwen, Gemma, Glimmer), for thinking and for not thinking. OFF = control "
+                                         "sampling yourself in Advanced."),
                 io.Boolean.Input("disable_thinking", default=True,
-                                 tooltip="Skip the model's reasoning block (recommended, faster). Only takes effect "
-                                         "when auto_settings is OFF - auto already forces it off."),
+                                 tooltip="Skip the model's reasoning block (recommended, faster). Used when "
+                                         "quality is custom; the four levels set it themselves."),
                 io.Float.Input("temperature", default=0.7, min=0.1, max=2.0, step=0.05,
                                tooltip="Creativity/randomness. Ref: Qwen ~0.7, Gemma ~1.0. Lower = focused, "
                                        "higher = varied. Range 0.1-2.0. Only used when auto_settings is OFF."),
