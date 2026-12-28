@@ -98,7 +98,7 @@ class ApiQualityTest(unittest.TestCase):
                 disable_thinking=True, timeout_seconds=120, quality="ultra")
         ui = out.ui
         self.assertEqual(ui["llm_stats"][0]["seconds"], 2.0)
-        self.assertEqual(ui["llm_stats"][0]["quality"], "ultra")
+        self.assertEqual(ui["llm_stats"][0]["level"], "high")
         self.assertEqual(ui["llm_stats"][0]["provider"], "OpenAI")
         self.assertEqual(ui["llm_reasoning"], ["thought about it"])
         self.assertNotIn("reasoning", ui["llm_stats"][0])
@@ -117,10 +117,12 @@ class ApiQualityTest(unittest.TestCase):
                 gemini_thinking_budget=0, gemini_thinking_level="None", enable_caching=False,
                 disable_thinking=True, timeout_seconds=120, quality="fast")
 
-    def test_missing_quality_runs_as_custom(self):
+    def test_a_caller_without_quality_keeps_its_effort(self):
+        """Luna-Studio and the Builder call write_prompt_api without `thinking`: their level counts as before."""
+        name, kw = self._write("OpenAI", "gpt-6-luna", "custom", reasoning_effort="xhigh")
+        self.assertEqual(kw["reasoning_effort"], "xhigh")
         import inspect
-        sig = inspect.signature(self.mod.LLMPromptAPINode.execute)
-        self.assertEqual(sig.parameters["quality"].default, "custom")
+        self.assertEqual(inspect.signature(self.mod.write_prompt_api).parameters["quality"].default, "custom")
 
 
 if __name__ == "__main__":

@@ -3978,17 +3978,17 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.String.Input("stop_sequences", default="", advanced=True,
                                 tooltip="Comma-separated strings that stop generation. Example: 'END,---,EOF'. Empty = default."),
                 io.Int.Input("gemini_thinking_budget", default=0, min=0, max=24576, advanced=True,
-                             tooltip="GEMINI 2.5 AND OLDER ONLY. Reasoning tokens before answering; 0 = no thinking, which is what you want for prompt writing. The node picks the right field for you: Gemini 2.5 gets this, Gemini 3 and 4 get thinking_level below, Gemma gets neither (it rejects both). Nothing to guess — this widget is simply ignored unless the model is a 2.5."),
+                             tooltip="Gemini 2.5 and older only, which Google no longer gives to new users. Not read for any newer model."),
                 io.Combo.Input("gemini_thinking_level", options=["None", "low", "medium", "high", "xhigh"], default="None", advanced=True,
-                               tooltip="GEMINI 3 AND 4, all tiers. Reasoning depth; None = 'low', the nearest thing to off and the right choice for prompt writing. 'xhigh' only on gemini-4-neon and gemini-4-hydrogen; other models get 'high'. Ignored unless the model is a Gemini 3 or 4 — see the budget widget above."),
+                               tooltip="Replaced by `thinking` (2026-12-28) and no longer read. It stays so that saved workflows keep their widget positions."),
                 io.Boolean.Input("enable_caching", default=False, advanced=True,
-                                 tooltip="Gemini and Anthropic. Caches the stable prefix to cut cost on repeated variations: Gemini the system + style + canvas, Anthropic the system prompt (the preset), kept 5 minutes; on Anthropic writing the cache costs 1.25x once and each read 0.1x. Needs a ~1024+ token prefix (up to 4096 on some Claude models)."),
+                                 tooltip="No longer read: the node keeps the preset where that pays (OpenAI, Claude), Google and xAI do it by themselves."),
                 io.Boolean.Input("disable_thinking", default=True, advanced=True,
                                  tooltip="Strips any <think> reasoning from the OUTPUT as a safety net. For Gemini, set the thinking budget/level to 0/None to disable at the source."),
                 io.Int.Input("timeout_seconds", default=120, min=5, max=600, advanced=True,
-                             tooltip="HTTP timeout for the chat call. A call at reasoning high or xhigh waits at least 300 s, whatever this says; Grok 4.3 to 4.7 wait at least 180 s at low, 300 at medium, 600 at high, 900 at xhigh. A Grok call is not resent after a timeout."),
-                io.Float.Input("vision_mp", default=0.0, min=0.0, max=8.0, step=0.1, advanced=True,
-                               tooltip="Downscale input images to at most this many megapixels before encoding. 0 = off (send at full size). ~1.0 is plenty for reference reading and saves context and time."),
+                             tooltip="No longer needed: every request may take 15 minutes. A higher value from another pack still counts."),
+                io.Float.Input("vision_mp", default=2.0, min=0.0, max=8.0, step=0.1, advanced=True,
+                               tooltip="The size of every picture that is sent, in megapixels. 2 is the most for any model, and 0 means 2. A smaller value saves tokens."),
                 io.Combo.Input("validate", options=["off", "h3"], default="off", advanced=True,
                                tooltip="Check the output's format and report findings on the `log` output. 'h3' checks MiniMax H3 prompts: section names and order, no mixing of the 3-field and 6-section formats, shot numbering, cut timestamps, labels, dialogue tags. Only the S.SS in an alignment line is repaired, and only when `frames` is wired."),
                 # NEW WIDGETS GO AT THE END OF THIS LIST, NEVER IN THE MIDDLE.
@@ -3997,7 +3997,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 io.Boolean.Input("auto_settings", default=True, advanced=True,
                                  tooltip="ON = the node sets temperature / top_p / top_k / presence_penalty to the official values for the chosen model family, every run, ignoring the sliders above. Gemma 4: 1.0 / 0.95 / 64. Qwen 3 instruct: 0.7 / 0.8 / 20. Qwen-VL: 0.7 / 0.9 / 20. Gemini, Grok and OpenAI have no published table - for those the sliders are used as-is and the console says so. OFF = your slider values always."),
                 io.Combo.Input("reasoning_effort", options=["none", "low", "medium", "high", "xhigh", "default"], default="low", advanced=True,
-                               tooltip="GROK 4.3 to 4.7 / 4.20-multi-agent, OPENAI GPT-5.6, ANTHROPIC (Claude), STRATA and the local and subscription routes; ignored by Gemini and Custom.\n\nSTRATA (Qwen4): none = thinking off, low, high (medium is sent as high), xhigh; thinking budget 2048 / 4096 / 8192 tokens, added on top of max_tokens. 'default' sends nothing and the profile's own level runs (high).\n\nGROK (xAI and SuperGrok): low / medium / high / xhigh. 'low' is the floor and the right pick for prompt writing; 'none' is sent as 'low', and turns thinking off only on grok-4.3 (xAI). 'xhigh' needs grok-4.6+; on 4.5 it is 'high'. 'default' sends NOTHING and xAI picks 'high' (4.3: 'low'). At low and medium the node also tells Grok to think briefly, because 4.6 and 4.7 otherwise rewrite the prompt many times in their thinking. High took 2 to 4 minutes on grok-4.7.\n\nANTHROPIC: sent as effort on Claude 5 models (thinking always runs; 'none' is sent as 'low'); 'default' sends nothing and the model picks (medium on Opus 5.5). The sampling sliders are not sent: current Claude models reject them.\n\nOPENAI GPT-5.6: accepts none/low/medium/high/xhigh (NOT 'minimal', NOT 'max' - both 400, whatever the guide says). IMPORTANT: temperature, top_p and the penalties are accepted ONLY at 'none'. Pick 'none' for plain prompt writing and keep your sliders; pick 'medium'/'high' for structured work like the MinimaxH3 presets and accept fixed sampling."),
+                               tooltip="Replaced by `thinking` (2026-12-28) and no longer read. It stays so that saved workflows keep their widget positions."),
 
                 # ===== Optional connections =====
                 io.String.Input("style", optional=True, force_input=True,
@@ -4026,12 +4026,7 @@ class LLMPromptAPINode(io.ComfyNode):
                 # position. Optional so old API-format prompts still validate;
                 # a missing value runs as "custom" (the execute() default).
                 io.Combo.Input("quality", options=QUALITY_OPTIONS, default="fast", optional=True,
-                               tooltip="Prompt quality: sets the reasoning level the provider gets. "
-                                       "fast = the lowest (Gemini minimal or low, OpenAI none, Grok low). "
-                                       "normal / quality / ultra = more reasoning, slower. "
-                                       "custom = use reasoning_effort and gemini_thinking_level as set. "
-                                       "Strata: off / low / high / xhigh, each with a thinking budget. "
-                                       "Gemma and Custom servers have no reasoning control."),
+                               tooltip="Replaced by `thinking` (2026-12-28) and no longer read. It stays so that saved workflows keep their widget positions."),
                 # LM Studio only (2026-10-12). Cloud providers reject min_p and
                 # repeat penalties, so only the LM Studio route sends them.
                 io.Float.Input("min_p", default=0.0, min=0.0, max=1.0, step=0.01, advanced=True,
@@ -4060,6 +4055,14 @@ class LLMPromptAPINode(io.ComfyNode):
                             "sounds, song, vocal stem) go only on routes that take audio (Gemini, Gemini (Vertex) "
                             "and Gemini (Antigravity), no Gemma); the others still get their names, so @audioN "
                             "becomes its tag. Without a wired asset_brief, the brief in refs becomes the PICTURES block."),
+                # Added last (2026-12-28). A workflow without it gets its level from the old widgets: on loading in
+                # web/llm_prompt_api_legacy.mjs, for an API-format prompt in execute().
+                io.Combo.Input("thinking", options=[rules.RECOMMENDED, "off", rules.ON, *rules.LEVELS[1:]],
+                               default=rules.RECOMMENDED, optional=True,
+                               tooltip="How long the model thinks before it writes. recommended = the level its maker "
+                                       "recommends. The node shows the levels the chosen model has; one it does not have "
+                                       "becomes the nearest, and the node says so. More thinking takes longer and costs "
+                                       "more. Everything else is set for the model by itself."),
             ],
             outputs=[
                 io.String.Output("positive", display_name="positive"),
@@ -4121,7 +4124,7 @@ class LLMPromptAPINode(io.ComfyNode):
         # Renamed from grok_reasoning_effort on 2026-08-31 when OpenAI joined;
         # the widget kept its position, so saved values still map correctly.
         reasoning_effort: str = "low",
-        vision_mp: float = 0.0,
+        vision_mp: float = 2.0,
         validate: str = "off",
         style: str = "",
         context: str = "",
@@ -4133,7 +4136,7 @@ class LLMPromptAPINode(io.ComfyNode):
         video_input_mode: str = "auto",
         video_sample_frames: int = 32,
         gemini_video_fps: float = 2.0,
-        quality: str = "custom",
+        quality: str | None = None,
         min_p: float = 0.0,
         repeat_penalty: float = 1.0,
         context_length: int = 8192,
@@ -4142,7 +4145,13 @@ class LLMPromptAPINode(io.ComfyNode):
         asset_brief: str = "",
         refs=None,
         reviewed_system_prompt: str | None = None,
+        thinking: str | None = None,
     ):
+        if thinking is None:  # a prompt saved before the Thinking input
+            saved = {"reasoning_effort": reasoning_effort, "gemini_thinking_level": gemini_thinking_level}
+            if quality is not None:
+                saved["quality"] = quality
+            thinking = rules.legacy_thinking(provider, model_name, saved)
         # Provider and video-mode errors first, as before the writer core existed.
         _cfg, native_video = _video_route(provider, model_name, video, video_input_mode)
 
@@ -4228,7 +4237,7 @@ class LLMPromptAPINode(io.ComfyNode):
             server_url=server_url, validate=validate, frames=frames,
             video=video if native_video else None, video_input_mode=video_input_mode,
             video_sample_frames=video_sample_frames, gemini_video_fps=gemini_video_fps,
-            quality=quality, min_p=min_p, repeat_penalty=repeat_penalty,
+            thinking=thinking, min_p=min_p, repeat_penalty=repeat_penalty,
             context_length=context_length, unload_after_run=unload_after_run, audio=send_audio,
             asset_brief=naming["brief"] if naming["brief"] is not None else _refs_brief(asset_brief, refs),
             labelled_images=labelled_images, reviewed_system_prompt=reviewed_system_prompt,

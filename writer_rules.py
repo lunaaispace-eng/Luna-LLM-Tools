@@ -248,6 +248,47 @@ def brief_note(provider: str, model: str, level: str) -> str:
     return _BRIEF.get(level, "") if provider in ("Grok (xAI)", "Grok (SuperGrok)") else ""
 
 
+# What the four quality cards sent until 2026-12-28, for choices saved before the Thinking control. Frozen, and the same
+# in web/llm_prompt_api_legacy.mjs.
+_CARDS = ("fast", "normal", "quality", "ultra")
+_CARD_LEVELS = {"OpenAI": ("off", _L, _M, _H), "LM Studio": ("off", _L, _M, _H), "Strata": ("off", _L, _H, _X)}
+
+
+def _card_level(provider: str, model: str, card: str) -> str:
+    name = (model or "").lower()
+    if provider in GOOGLE:
+        if re.search(r"flash-lite|^gemini-3-flash|^gemini-3\.[1-6]-flash|helium", name):
+            levels = ("minimal", _L, _M, _H)
+        else:
+            levels = (_L, _M, _H, _X if re.search(r"^gemini-4-(neon|hydrogen)", name) else _H)
+    elif provider == "Gemini (Antigravity)":
+        levels = (_L, _M, _H, _X if name.startswith("gemini-4-neon") else _H)
+    elif provider == "Custom" or provider not in (*_TABLES, *_LOCAL):
+        return RECOMMENDED
+    else:
+        levels = _CARD_LEVELS.get(provider, _LMHX)
+    return levels[_CARDS.index(card)]
+
+
+def legacy_thinking(provider: str, model: str, saved: dict, *, by_hand: bool = False) -> str:
+    """The Thinking choice in settings saved before 2026-12-28. `quality` won over the effort then without saying so.
+    by_hand: the caller drew the effort as a field of its own (Luna Director), so one that is not the old default was
+    set by the user and counts now."""
+    google = provider in GOOGLE
+    unset = "none" if google else "low"
+    effort = str(saved.get("gemini_thinking_level" if google else "reasoning_effort") or unset).lower()
+    word = "off" if effort == "none" and not google else effort
+    own = word if word in LEVELS else RECOMMENDED
+    quality = saved.get("quality")
+    if quality == "custom":
+        return own
+    if quality is None or (by_hand and effort != unset):
+        return RECOMMENDED if effort == unset else own
+    if quality not in _CARDS or quality == "fast":  # fast was the default, nobody chose it
+        return RECOMMENDED
+    return _card_level(provider, model, quality)
+
+
 def sent(provider: str, model: str, chosen: str | None, *, reply: int = 4096, picture: float = 0.0,
          own_sampling: bool = False, card: bool = False, profile: dict | None = None,
          reasoning: dict | None = None) -> dict:

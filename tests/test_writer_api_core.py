@@ -184,7 +184,7 @@ class WriterApiCoreTest(unittest.TestCase):
                 if provider == "Grok (SuperGrok)":  # the node's default effort is low: the thinking note follows
                     want[0]["content"] += self.mod.rules.brief_note(provider, model, "low")
                 self.assertEqual(_norm(args[1]), want)
-                self.assertEqual(args[2:], (120.0, "low"))
+                self.assertEqual(args[2:], (120.0, "medium" if provider == "Codex (ChatGPT)" else "low"))
                 self.assertEqual(out.args, ("A", "B", ""))
 
     def test_split_output(self):
@@ -245,7 +245,8 @@ class WriterApiCoreTest(unittest.TestCase):
             with self.subTest(provider=provider):
                 # split off: the call's shape only (Grok's paired JSON is test_grok_pair_schema).
                 _, rec = self._execute(provider=provider, server_url=url, model_name="m-1",
-                                       stop_sequences="END, ---", seed=7, auto_settings=False, split_output=False)
+                                       stop_sequences="END, ---", seed=7, auto_settings=False, split_output=False,
+                                       thinking="low")
                 name, args, kw = rec.one()
                 self.assertEqual(name, "_send_chat_completion")
                 self.assertEqual(args, ())
@@ -288,7 +289,7 @@ class WriterApiCoreTest(unittest.TestCase):
             sampling={"max_tokens": 4096, "seed": 0},  # Google ignores values set by hand
             output_format="text", stop_sequences=[], thinking_budget=5, thinking_level="high",
             timeout=120.0, video=None, video_fps=2.0,
-            include_thoughts=False, audio=[], vertex=False))
+            include_thoughts=True, audio=[], vertex=False))
 
     def test_output_formats_json_and_list(self):
         for fmt, tail in (("json", "valid JSON object"), ("list", "numbered list")):
@@ -358,7 +359,8 @@ class WriterApiCoreTest(unittest.TestCase):
                 with self._patched() as rec_core:
                     res = self.mod.write_prompt_api(
                         provider=provider, model_name=model, custom_system_prompt=SYS,
-                        user_prompt="a red fox in snow", images_b64=[b64], width=8, height=8)
+                        user_prompt="a red fox in snow", images_b64=[b64], width=8, height=8,
+                        thinking="recommended")
                 self.assertEqual(_norm(rec_core.calls), _norm(rec_node.calls))
                 self.assertEqual(rec_core.calls[0][2].get("messages", None),
                                  rec_node.calls[0][2].get("messages", None))
@@ -389,8 +391,8 @@ class WriterApiCoreTest(unittest.TestCase):
         widgets = {i.id: getattr(i, "default", None) for i in schema.inputs}
         compared = []
         for name, p in params.items():
-            # quality: "fast" for a new node, "custom" for callers that pass nothing.
-            if p.default is inspect.Parameter.empty or widgets.get(name) is None or name == "quality":
+            # quality, thinking: the node recommends a level, a caller that passes nothing keeps its own effort.
+            if p.default is inspect.Parameter.empty or widgets.get(name) is None or name in ("quality", "thinking"):
                 continue
             with self.subTest(name=name):
                 self.assertEqual(p.default, widgets[name])
@@ -408,8 +410,11 @@ class WriterApiCoreTest(unittest.TestCase):
             "disable_thinking", "timeout_seconds", "vision_mp", "validate", "auto_settings",
             "reasoning_effort", "style", "context", "width", "height", "image", "video", "audio",
             "frames", "video_input_mode", "video_sample_frames", "gemini_video_fps", "quality",
-            "min_p", "repeat_penalty", "context_length", "unload_after_run", "asset_brief", "refs"])
-        refs = schema.inputs[-1]
+            "min_p", "repeat_penalty", "context_length", "unload_after_run", "asset_brief", "refs", "thinking"])
+        level = schema.inputs[-1]
+        self.assertEqual((level.default, level.optional), ("recommended", True))
+        self.assertEqual(level.options, ["recommended", "off", "on", "minimal", "low", "medium", "high", "xhigh"])
+        refs = schema.inputs[-2]
         self.assertTrue(refs.optional)
         self.assertEqual(refs.get_io_type(), "LUNA_H3_REFS")
 

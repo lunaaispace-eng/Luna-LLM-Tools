@@ -250,6 +250,34 @@ class SentTests(Base):
         self.assertEqual(body["max_tokens"], 4096)
 
 
+class NodeTests(Base):
+    """Luna-LLMPromptAPI itself: the Thinking input, and prompts saved before it existed."""
+
+    def run_node(self, **kw):
+        args = dict(provider="OpenAI", model_name="gpt-6.3-astra", server_url="", model_filter="all", system_prompt="None",
+                    custom_system_prompt=SYS, user_prompt="x", output_format="text", split_output=False, max_tokens=4096,
+                    seed=0, stop_sequences="", gemini_thinking_budget=0, gemini_thinking_level="None", enable_caching=False,
+                    disable_thinking=True, timeout_seconds=120, **SLIDERS)
+        http = Http()
+        with mock.patch.object(self.mod.urllib.request, "urlopen", http), \
+                mock.patch.object(self.mod, "_resolve_api_key", return_value="k"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            out = self.mod.LLMPromptAPINode.execute(**{**args, **kw})
+        return http.body["reasoning_effort"], out.ui["llm_stats"][0]
+
+    def test_thinking_wins_over_the_old_widgets(self):
+        effort, stats = self.run_node(thinking="high", quality="fast", reasoning_effort="low")
+        self.assertEqual((effort, stats["sent"]["thinking"], stats["level"]), ("high", "high", "high"))
+        self.assertEqual(self.run_node(thinking="recommended", quality="ultra", reasoning_effort="xhigh")[0], "medium")
+
+    def test_a_prompt_saved_before_thinking_keeps_its_choice(self):
+        self.assertEqual(self.run_node(quality="custom", reasoning_effort="high")[0], "high")
+        self.assertEqual(self.run_node(quality="fast", reasoning_effort="low")[0], "medium")   # nobody chose fast
+        self.assertEqual(self.run_node(quality="ultra", reasoning_effort="low")[0], "high")
+        self.assertEqual(self.run_node(reasoning_effort="high")[0], "high")
+        self.assertEqual(self.run_node()[0], "medium")
+
+
 class AgreementTests(Base):
     """The record of a run, the console and the request name the same level."""
 
