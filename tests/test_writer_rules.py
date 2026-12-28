@@ -1,0 +1,246 @@
+"""The one table for what every writer model takes (writer_rules.py).
+
+The expected values are typed from the makers' pages read on 2026-12-28, not from the code: which thinking levels a
+model has, which one is recommended, and what else goes out with a request.
+"""
+import unittest
+
+import _comfy
+
+L, M, H, X = "low", "medium", "high", "xhigh"
+OFF, MIN = "off", "minimal"
+LMHX = (L, M, H, X)
+LMH = (L, M, H)
+ALL5 = (MIN, L, M, H, X)
+MLMH = (MIN, L, M, H)
+
+GLIMMER = {"family": "glimmer", "arch": "muse-glimmer", "reasoning_effort": "high"}
+QWEN = {"arch": "qwen4exp_q4_lite", "thinking": "on", "effort": "high"}
+UNBOUND = {"arch": "qwen4exp_q4_lite", "thinking": "on", "effort": "low"}
+
+# (provider, model, the levels it has, the recommended one)
+TABLE = [
+    ("OpenAI", "gpt-6.3-astra", LMHX, M), ("OpenAI", "gpt-6.2-astra", LMHX, M), ("OpenAI", "gpt-6.2-sol", LMHX, M),
+    ("OpenAI", "gpt-6.1-sol", LMHX, M), ("OpenAI", "gpt-6.1-terra", LMHX, M), ("OpenAI", "gpt-6-astra", LMHX, M),
+    ("OpenAI", "gpt-6-sol", (OFF, *LMHX), M), ("OpenAI", "gpt-6-luna", (OFF, *LMHX), M),
+    ("OpenAI", "gpt-5.6-sol", (OFF, *LMHX), M), ("OpenAI", "gpt-5.6-terra", (OFF, *LMHX), M),
+    ("OpenAI", "gpt-5.6-luna", (OFF, *LMHX), M), ("OpenAI", "gpt-4o", (), ""), ("OpenAI", "gpt-4.1-mini", (), ""),
+    ("Codex (ChatGPT)", "gpt-6-luna", LMHX, M), ("Codex (ChatGPT)", "gpt-6.2-sol", LMHX, M),
+    ("Codex (ChatGPT)", "gpt-6.1-terra", LMHX, M), ("Codex (ChatGPT)", "gpt-5.6-luna", LMHX, M),
+    ("Anthropic", "claude-opus-5-6", LMHX, M), ("Anthropic", "claude-opus-5-5", LMHX, M),
+    ("Anthropic", "claude-sonnet-5-6", LMHX, M), ("Anthropic", "claude-haiku-5-5", LMHX, M),
+    ("Anthropic", "claude-sonnet-5-5", LMHX, H), ("Anthropic", "claude-fable-5-2", LMHX, H),
+    ("Anthropic", "claude-fable-5-1", LMHX, H), ("Anthropic", "claude-opus-5", LMHX, H),
+    ("Anthropic", "claude-sonnet-5", LMHX, H), ("Anthropic", "claude-opus-4-8", LMHX, H),
+    ("Anthropic", "claude-sonnet-4-6", LMH, H), ("Anthropic", "claude-opus-4-5-20251101", LMH, H),
+    ("Anthropic", "claude-haiku-4-5", (), ""), ("Claude (Max)", "claude-haiku-4-5-20251001", (), ""),
+    ("Claude (Max)", "claude-sonnet-5-6", LMHX, M), ("Claude (Max)", "claude-fable-5-2", LMHX, H),
+    ("Gemini", "gemini-4-neon", LMHX, H), ("Gemini (Vertex)", "gemini-4-hydrogen", LMHX, H),
+    ("Gemini", "gemini-helium", ALL5, H), ("Gemini", "gemini-4-carbon", LMH, M),
+    ("Gemini (Vertex)", "gemini-4-argon", LMH, M), ("Gemini", "gemini-3.8-flash", LMH, M),
+    ("Gemini (Vertex)", "gemini-3.7-flash", LMH, M), ("Gemini", "gemini-3.6-flash", MLMH, M),
+    ("Gemini (Vertex)", "gemini-3.5-flash", MLMH, M), ("Gemini", "gemini-3.1-pro-preview", LMH, H),
+    ("Gemini", "gemini-3-flash-preview", MLMH, H), ("Gemini", "gemini-3.5-flash-lite", MLMH, MIN),
+    ("Gemini", "gemini-3.1-flash-lite", MLMH, MIN), ("Gemini", "gemini-flash-latest", LMH, ""),
+    ("Gemini", "gemini-pro-latest", LMH, ""), ("Gemini", "gemma-4-31b-it", (), ""),
+    ("Gemini (Antigravity)", "gemini-4-neon", LMHX, H), ("Gemini (Antigravity)", "gemini-helium", LMHX, H),
+    ("Gemini (Antigravity)", "gemini-4-hydrogen", LMH, H), ("Gemini (Antigravity)", "gemini-4-carbon", LMH, M),
+    ("Gemini (Antigravity)", "gemini-3.8-flash", LMH, M), ("Gemini (Antigravity)", "gemini-3.6-flash", LMH, M),
+    ("Gemini (Antigravity)", "gemini-3.1-pro", (L, H), H),
+    ("Grok (xAI)", "grok-4.7", LMHX, L), ("Grok (xAI)", "grok-4.6", LMHX, L), ("Grok (xAI)", "grok-4.5", LMH, L),
+    ("Grok (xAI)", "grok-4.3", (OFF, L, M), OFF), ("Grok (xAI)", "grok-4.20-multi-agent-0309", LMHX, L),
+    ("Grok (xAI)", "grok-4.20-0309-reasoning", (), ""), ("Grok (xAI)", "grok-4.20-0309-non-reasoning", (), ""),
+    ("Grok (SuperGrok)", "grok-4.7", LMHX, L), ("Grok (SuperGrok)", "grok-4.7-build-fast", LMHX, L),
+    ("Grok (SuperGrok)", "grok-4.5", LMH, L), ("Custom", "anything", (), ""),
+]
+
+
+class TableTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _comfy.load("writer_rules")
+
+    def test_every_model_of_the_table(self):
+        for provider, model, options, recommended in TABLE:
+            with self.subTest(provider=provider, model=model):
+                self.assertEqual(self.r.thinking(provider, model), self.r.Thinking(options, recommended))
+
+    def test_strata_follows_its_profile(self):
+        t = self.r.thinking
+        self.assertEqual(t("Strata", "glimmer-ud-q4_k_xl", profile=GLIMMER), self.r.Thinking(LMHX, H))
+        self.assertEqual(t("Strata", "glimmer-chips-ud-q4_k_xl", profile={}), self.r.Thinking(LMHX, H))
+        self.assertEqual(t("Strata", "qwen4-35b-a3b-ud-q4_k_xl", profile=QWEN), self.r.Thinking((OFF, L, H, X), H))
+        self.assertEqual(t("Strata", "qwen4-unbound", profile=UNBOUND), self.r.Thinking((OFF, L, H, X), L))
+        self.assertEqual(t("Strata", "qwen4-x", profile=dict(QWEN, thinking="off")).recommended, OFF)
+
+    def test_lm_studio_follows_the_model(self):
+        t = self.r.thinking
+        self.assertEqual(t("LM Studio", "q", reasoning={"allowed_options": ["off", "on"], "default": "on"}),
+                         self.r.Thinking((OFF, "on"), OFF))
+        self.assertEqual(t("LM Studio", "g", reasoning={"allowed_options": [L, M, H], "default": M}),
+                         self.r.Thinking(LMH, M))
+        self.assertEqual(t("LM Studio", "plain", reasoning={}), self.r.Thinking((), ""))
+        self.assertEqual(t("LM Studio", "plain"), self.r.Thinking((), ""))
+
+    def test_an_unknown_model_gets_its_providers_newest_rule(self):
+        for provider, model, options, recommended in (
+                ("OpenAI", "gpt-9-new", LMHX, M), ("Codex (ChatGPT)", "gpt-9-new", LMHX, M),
+                ("Anthropic", "claude-opus-7", LMHX, M), ("Claude (Max)", "claude-nova-6", LMHX, M),
+                ("Gemini", "gemini-5-x", LMH, M), ("Gemini (Antigravity)", "gemini-5-x", LMH, M),
+                ("Grok (xAI)", "grok-9", LMH, L), ("Grok (SuperGrok)", "grok-4.8", LMH, L)):
+            with self.subTest(model=model):
+                self.assertEqual(self.r.thinking(provider, model), self.r.Thinking(options, recommended))
+        self.assertFalse(self.r.takes_sampling("Gemini", "gemini-5-x"))
+        self.assertEqual(self.r.thinking("A provider of tomorrow", "x"), self.r.Thinking((), ""))
+        self.assertEqual(self.r.thinking("OpenAI", ""), self.r.Thinking((), ""))
+
+
+class LevelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _comfy.load("writer_rules")
+
+    def level(self, provider, model, chosen, **kw):
+        return self.r.resolve(self.r.thinking(provider, model, **kw), chosen)
+
+    def test_recommended_and_nothing_are_the_recommended_level(self):
+        for chosen in ("recommended", "", None):
+            self.assertEqual(self.level("OpenAI", "gpt-6.3-astra", chosen), (M, ""))
+
+    def test_a_level_the_model_has_is_used(self):
+        for level in LMHX:
+            self.assertEqual(self.level("OpenAI", "gpt-6.3-astra", level), (level, ""))
+
+    def test_a_missing_level_becomes_the_nearest_lower_one_and_says_so(self):
+        level, note = self.level("Grok (xAI)", "grok-4.5", X)
+        self.assertEqual(level, H)
+        self.assertIn("not on this model", note)
+        self.assertEqual(self.level("Grok (xAI)", "grok-4.3", H)[0], M)
+        self.assertEqual(self.level("Gemini (Antigravity)", "gemini-3.1-pro", M)[0], L)
+
+    def test_off_where_it_does_not_exist_becomes_the_lowest_and_says_so(self):
+        level, note = self.level("OpenAI", "gpt-6.3-astra", OFF)
+        self.assertEqual(level, L)
+        self.assertIn("always thinks", note)
+        self.assertEqual(self.level("Gemini", "gemini-helium", OFF)[0], MIN)
+        level, note = self.level("Grok (xAI)", "grok-4.7", OFF)
+        self.assertEqual(level, L)
+        self.assertIn("Low is the least", self.r.sent("Grok (xAI)", "grok-4.7", OFF)["note"])
+
+    def test_a_model_with_on_and_off_only(self):
+        lm = {"reasoning": {"allowed_options": ["off", "on"], "default": "on"}}
+        self.assertEqual(self.level("LM Studio", "q", H, **lm)[0], "on")
+        self.assertEqual(self.level("LM Studio", "q", OFF, **lm), (OFF, ""))
+        self.assertEqual(self.level("OpenAI", "gpt-6.3-astra", "on")[0], M)
+
+    def test_a_model_without_control_has_no_level(self):
+        self.assertEqual(self.level("Claude (Max)", "claude-haiku-4-5", H), ("", ""))
+
+    def test_what_goes_out(self):
+        w = self.r.wire
+        self.assertEqual(w("OpenAI", "gpt-6.3-astra", M), {"reasoning_effort": M})
+        self.assertEqual(w("OpenAI", "gpt-6-luna", OFF), {"reasoning_effort": "none"})
+        self.assertEqual(w("Grok (xAI)", "grok-4.3", OFF), {"reasoning_effort": "none"})
+        self.assertEqual(w("Gemini", "gemini-4-neon", X), {"gemini_thinking_level": X})
+        self.assertEqual(w("Gemini (Vertex)", "gemini-helium", MIN), {"gemini_thinking_level": MIN})
+        self.assertEqual(w("Gemini (Antigravity)", "gemini-4-neon", X), {"reasoning_effort": X})
+        self.assertEqual(w("Strata", "glimmer-ud-q4_k_xl", M), {"reasoning_effort": M})
+        self.assertEqual(w("Gemini", "gemini-flash-latest", ""), {})
+
+
+class RequestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _comfy.load("writer_rules")
+
+    def test_reply_limit(self):
+        f = self.r.reply_limit
+        self.assertEqual(f("OpenAI", "gpt-6.3-astra", M, 4096), 32096)
+        self.assertEqual(f("OpenAI", "gpt-6-luna", OFF, 4096), 32096)
+        self.assertEqual(f("Anthropic", "claude-fable-5-2", H, 4096), 64096)
+        self.assertEqual(f("Grok (xAI)", "grok-4.7", L, 4096), 32096)
+        self.assertEqual(f("OpenAI", "gpt-6.3-astra", X, 120000), 128000)
+        self.assertEqual(f("OpenAI", "gpt-4o", "", 4096), 4096)  # it does not think, and stops at 16,384
+        self.assertEqual(f("Anthropic", "claude-haiku-4-5", "", 4096), 4096)
+        for provider in ("Gemini", "Gemini (Vertex)", "Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)",
+                         "Gemini (Antigravity)"):
+            self.assertIsNone(f(provider, "gemini-4-neon", H, 4096), provider)
+        self.assertEqual(f("LM Studio", "q", "on", 4096), 4096)
+        self.assertEqual(f("Custom", "q", "", 4096), 4096)
+
+    def test_reply_limit_on_strata_is_the_reply_and_its_thinking(self):
+        f = self.r.reply_limit
+        self.assertEqual([f("Strata", "qwen4-35b", v, 4096) for v in (OFF, L, H, X)], [4096, 6144, 8192, 12288])
+        self.assertEqual(f("Strata", "glimmer-ud-q4_k_xl", M, 4096), 32096)
+        self.assertEqual([self.r.strata_budget("qwen4-35b", v) for v in (OFF, L, H, X)], [0, 2048, 4096, 8192])
+        self.assertEqual(self.r.strata_budget("glimmer-ud-q4_k_xl", H), 0)
+
+    def test_waiting(self):
+        self.assertEqual(self.r.wait_seconds("OpenAI"), 900.0)
+        self.assertEqual(self.r.wait_seconds("Claude (Max)"), 900.0)
+        self.assertEqual(self.r.wait_seconds("Anthropic"), 300.0)  # it streams: seconds without a sign of life
+
+    def test_cache(self):
+        c = self.r.cache
+        self.assertEqual(c("OpenAI", "gpt-6.3-astra"), "preset")
+        self.assertEqual(c("OpenAI", "gpt-5.6-luna"), "preset")
+        self.assertEqual(c("OpenAI", "gpt-5.5"), "automatic")
+        self.assertEqual(c("Anthropic", "claude-sonnet-5-6"), "preset")
+        for p in ("Gemini", "Gemini (Vertex)", "Grok (xAI)", "Claude (Max)"):
+            self.assertEqual(c(p, "m"), "automatic", p)
+        for p in ("Strata", "LM Studio", "Custom"):
+            self.assertEqual(c(p, "m"), "none", p)
+
+    def test_who_takes_own_sampling(self):
+        t = self.r.takes_sampling
+        for p, m in (("Grok (xAI)", "grok-4.7"), ("Gemini", "gemini-3.1-pro-preview"), ("OpenAI", "gpt-6-luna"),
+                     ("Gemini", "gemini-3-flash-preview"), ("Strata", "q"), ("LM Studio", "q"), ("Custom", "q")):
+            self.assertTrue(t(p, m), m)
+        for p, m in (("OpenAI", "gpt-6.3-astra"), ("Anthropic", "claude-opus-5-6"), ("Gemini", "gemini-3.8-flash"),
+                     ("Gemini", "gemini-4-neon"), ("Gemini", "gemini-helium"), ("Claude (Max)", "claude-opus-5-6"),
+                     ("Grok (SuperGrok)", "grok-4.7")):
+            self.assertFalse(t(p, m), m)
+
+    def test_no_picture_above_two_megapixels(self):
+        self.assertEqual([self.r.picture_mp(v) for v in (0, 0.5, 2, 2.1, 8, -1, None, "x", float("nan"))],
+                         [2.0, 0.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+
+    def test_grok_is_told_not_to_think(self):
+        n = self.r.brief_note
+        self.assertIn("Do not think. Write the prompt at once.", n("Grok (xAI)", "grok-4.7", L))
+        self.assertIn("Do not think. Write the prompt at once.", n("Grok (SuperGrok)", "grok-4.5", L))
+        self.assertIn("Think briefly", n("Grok (xAI)", "grok-4.7", M))
+        for p, m, level in (("Grok (xAI)", "grok-4.7", H), ("Grok (xAI)", "grok-4.3", OFF), ("OpenAI", "gpt-6-luna", L),
+                            ("Grok (xAI)", "grok-4.20-0309-non-reasoning", "")):
+            self.assertEqual(n(p, m, level), "", (p, m, level))
+
+
+class SentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _comfy.load("writer_rules")
+
+    def test_sent_names_everything_in_order(self):
+        s = self.r.sent("OpenAI", "gpt-6.3-astra", "recommended")
+        self.assertEqual(list(s), ["thinking", "note", "sampling", "reply_limit", "wait_seconds", "picture_mp", "cache",
+                                   "summary"])
+        self.assertEqual(s, {"thinking": M, "note": "", "sampling": "the maker's own", "reply_limit": 32096,
+                             "wait_seconds": 900.0, "picture_mp": 2.0, "cache": "preset",
+                             "summary": "Pictures up to 2 MP · preset kept 30 minutes · OpenAI's own sampling"})
+
+    def test_sent_for_other_kinds(self):
+        s = self.r.sent
+        self.assertEqual(s("Claude (Max)", "claude-haiku-4-5", H)["thinking"], "no control")
+        self.assertEqual(s("Gemini", "gemini-flash-latest", "recommended")["thinking"], "the maker's own")
+        self.assertIn("preset kept 5 minutes", s("Anthropic", "claude-sonnet-5-6", M)["summary"])
+        self.assertIn("xAI's own sampling", s("Grok (xAI)", "grok-4.7", L)["summary"])
+        self.assertEqual(s("Grok (xAI)", "grok-4.7", L, own_sampling=True)["sampling"], "your own")
+        self.assertEqual(s("Gemini", "gemini-3.8-flash", L, own_sampling=True)["sampling"], "the maker's own")
+        glimmer = s("Strata", "glimmer-ud-q4_k_xl", "recommended", profile=GLIMMER, card=True)
+        self.assertEqual((glimmer["thinking"], glimmer["sampling"], glimmer["reply_limit"]),
+                         (H, "the model card's", 32096))
+        self.assertEqual(s("Anthropic", "claude-sonnet-5-6", M, picture=0.5)["picture_mp"], 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,268 @@
+"""What every writer model takes: one table, asked by everybody.
+
+The senders of Luna-LLMPromptAPI, the node's face, luna_writer_api and Luna Director ask this module and nothing else,
+so the screen, the log and the request cannot disagree. No torch, no ComfyUI, no network here.
+
+The values are the makers' own recommendations, read on 2026-12-28:
+  OpenAI     developers.openai.com/api/docs/guides/reasoning, .../prompt-caching; Codex's own model list
+  Anthropic  platform.claude.com/docs/en/build-with-claude/effort, .../prompt-caching, .../vision
+  Google     aistudio.google.com/docs/thinking, .../prompting-strategies, .../caching, the Gemini 4 and 3.8 guides;
+             docs.cloud.google.com/vertex-ai/generative-ai/docs/thinking; `agy models` for Antigravity
+  xAI        docs.grok.com/docs/guides/reasoning, .../docs/models; the Grok CLI's own model list
+A pattern list is read from the top, the first match wins, and its last row is the rule for a name nobody knows yet.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh")
+ON = "on"  # LM Studio models that only know off and on
+RECOMMENDED = "recommended"
+NAMES = {"off": "Off", "on": "On", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
+         "xhigh": "Extra high"}
+
+GOOGLE = ("Gemini", "Gemini (Vertex)")  # Google's own API: thinking_level
+_CLIS = ("Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)", "Gemini (Antigravity)")
+_LOCAL = ("Strata", "LM Studio", "Custom")
+_MAKER = {"OpenAI": "OpenAI", "Codex (ChatGPT)": "OpenAI", "Anthropic": "Anthropic", "Claude (Max)": "Anthropic",
+          "Gemini": "Google", "Gemini (Vertex)": "Google", "Gemini (Antigravity)": "Google", "Grok (xAI)": "xAI",
+          "Grok (SuperGrok)": "xAI"}
+
+
+@dataclass(frozen=True)
+class Thinking:
+    """The levels a model has, lowest first, and the recommended one. No options: the model has no control. Options
+    without a recommended one: a rolling name, for which nothing is sent and the maker's own level applies."""
+    options: tuple[str, ...] = ()
+    recommended: str = ""
+
+
+_NONE = Thinking()
+_L, _M, _H, _X = "low", "medium", "high", "xhigh"
+_LMH, _LMHX = (_L, _M, _H), (_L, _M, _H, _X)
+
+_OPENAI = [
+    (r"^(gpt-4|gpt-3|chatgpt)", _NONE),
+    (r"^(gpt-5($|-)|o\d)", Thinking(_LMH, _M)),
+    # "none" exists on the 5.x line and on gpt-6-sol / gpt-6-luna; Astra, 6.1, 6.2 and 6.3 refuse it.
+    (r"^gpt-(5\.|6-(sol|luna))", Thinking(("off", *_LMHX), _M)),
+    (r"", Thinking(_LMHX, _M)),
+]
+# "max" exists on most of them too. Anthropic keeps it for measuring a model's ceiling, so it is not offered.
+_CLAUDE = [
+    (r"^claude-(\d|instant)|^claude-(haiku|sonnet)-4-5|^claude-(opus|sonnet)-4-?[01]?($|-2)|^claude-haiku-4", _NONE),
+    (r"^claude-(opus-4-[56]|sonnet-4-6)", Thinking(_LMH, _H)),
+    (r"^claude-(fable|mythos)", Thinking(_LMHX, _H)),
+    (r"^claude-(opus-4|opus-5(?!-\d(?!\d))|sonnet-5(?!-[6-9](?!\d)))", Thinking(_LMHX, _H)),
+    (r"", Thinking(_LMHX, _M)),
+]
+_GEMINI = [
+    (r"gemma|image|banana|^gemini-[12]", _NONE),
+    (r"-latest$", Thinking(_LMH, "")),
+    (r"helium", Thinking(("minimal", *_LMHX), _H)),
+    (r"^gemini-4-(neon|hydrogen)", Thinking(_LMHX, _H)),
+    (r"^gemini-3[.\d]*-flash-lite", Thinking(("minimal", *_LMH), "minimal")),
+    (r"^gemini-3-flash", Thinking(("minimal", *_LMH), _H)),
+    (r"^gemini-3\.[1-6]-flash", Thinking(("minimal", *_LMH), _M)),
+    (r"^gemini-3-pro", Thinking((_L, _H), _H)),
+    (r"^gemini-3[.\d]*-pro", Thinking(_LMH, _H)),
+    (r"", Thinking(_LMH, _M)),  # Carbon, Argon, 3.7 and 3.8 Flash, and whatever comes next
+]
+# Grok is only usable with as little thinking as xAI allows (the user, 2026-12-28). xAI's own default is high (4.3:
+# low). "none" exists on 4.3 alone; 4.5, 4.6 and 4.7 answer it with a 400.
+_GROK = [
+    (r"multi-agent", Thinking(_LMHX, _L)),
+    (r"^grok-(4\.20|build|[23]|4($|-))", _NONE),
+    (r"^grok-4\.3", Thinking(("off", _L, _M), "off")),
+    (r"^grok-4\.[67]", Thinking(_LMHX, _L)),
+    (r"", Thinking(_LMH, _L)),
+]
+_TABLES = {"OpenAI": _OPENAI, "Codex (ChatGPT)": _OPENAI, "Anthropic": _CLAUDE, "Claude (Max)": _CLAUDE,
+           "Gemini": _GEMINI, "Gemini (Vertex)": _GEMINI, "Gemini (Antigravity)": _GEMINI,
+           "Grok (xAI)": _GROK, "Grok (SuperGrok)": _GROK}
+
+
+def _is_glimmer(model: str, profile: dict | None = None) -> bool:
+    cfg = profile or {}
+    return "glimmer" in f"{model} {cfg.get('family') or ''} {cfg.get('arch') or ''}".lower()
+
+
+def _strata(model: str, profile: dict | None) -> Thinking:
+    """The levels Strata's template takes, and the level its saved run config names."""
+    cfg = profile or {}
+    if _is_glimmer(model, cfg):  # strata_control/glimmer_family.py: no off, off runs as low
+        own = str(cfg.get("reasoning_effort") or "").lower()
+        return Thinking(_LMHX, own if own in _LMHX else _H)
+    options = ("off", _L, _H, _X)
+    if str(cfg.get("thinking", "on")).lower() in ("off", "false"):
+        return Thinking(options, "off")
+    own = str(cfg.get("effort") or "").lower()
+    return Thinking(options, own if own in options else _H)
+
+
+def _lm_studio(reasoning: dict | None) -> Thinking:
+    """The model's own options. Off is recommended where it exists: the 8k context the node loads a model with has no
+    room for long thinking."""
+    allowed = [str(x).lower() for x in (reasoning or {}).get("allowed_options") or []]
+    options = tuple(x for x in ("off", ON, *LEVELS[1:]) if x in allowed)
+    own = str((reasoning or {}).get("default") or "").lower()
+    return Thinking(options, "off" if "off" in options else own if own in options else next(iter(options), ""))
+
+
+def thinking(provider: str, model: str, *, profile: dict | None = None, reasoning: dict | None = None) -> Thinking:
+    """The levels of this model on this route. profile: a Strata run config. reasoning: LM Studio's
+    `capabilities.reasoning` for the model."""
+    name = (model or "").strip().lower()
+    if not name:
+        return _NONE
+    if provider == "Strata":
+        return _strata(name, profile)
+    if provider == "LM Studio":
+        return _lm_studio(reasoning)
+    found = next((row for pattern, row in _TABLES.get(provider, [(r"", _NONE)]) if re.search(pattern, name)), _NONE)
+    if provider == "Codex (ChatGPT)" and found.options:
+        return Thinking(tuple(x for x in found.options if x != "off"), found.recommended)
+    if provider == "Gemini (Antigravity)" and found.options:
+        # The level rides in agy's model name: no -minimal, -xhigh on Neon and Helium only, 3.1 Pro has -low and -high.
+        options = tuple(x for x in found.options if x != "minimal" and (x != _X or "hydrogen" not in name))
+        if re.search(r"^gemini-3[.\d]*-pro", name):
+            options = (_L, _H)
+        return Thinking(options, found.recommended if found.recommended in options else _L)
+    return found
+
+
+def _note(options: tuple[str, ...], chosen: str, level: str) -> str:
+    if chosen == "off":
+        return f"This model always thinks. {NAMES[level]} is the least."
+    return f"{NAMES[chosen]} is not on this model. {NAMES[level]} is used."
+
+
+def resolve(options: Thinking, chosen: str | None) -> tuple[str, str]:
+    """(the level that is sent, a note when it is not the chosen one)."""
+    have, want = options.options, (chosen or "").strip().lower()
+    if not have or want in ("", RECOMMENDED):
+        return options.recommended, ""
+    if want in have:
+        return want, ""
+    if ON in have:
+        return (ON, "") if want in LEVELS and want != "off" else (options.recommended, "")
+    if want not in LEVELS:
+        return options.recommended, ""
+    lower = [x for x in have if LEVELS.index(x) < LEVELS.index(want)]
+    level = lower[-1] if lower else have[0]
+    return level, _note(have, want, level)
+
+
+def wire(provider: str, model: str, level: str) -> dict:
+    """The level as the senders' own setting. {} sends nothing."""
+    if not level:
+        return {}
+    if provider in GOOGLE:
+        return {"gemini_thinking_level": level}
+    return {"reasoning_effort": "none" if level == "off" else level}
+
+
+def takes_sampling(provider: str, model: str) -> bool:
+    """Does the maker use temperature and top_p when somebody sets them by hand? Google ignores them from 3.5 Flash on,
+    Claude refuses them, OpenAI takes them only where thinking can be off."""
+    name = (model or "").lower()
+    if provider in _LOCAL or provider == "Grok (xAI)":
+        return True
+    if provider == "OpenAI":
+        have = thinking(provider, model).options
+        return not have or "off" in have
+    if provider in GOOGLE:
+        return bool(re.search(r"gemma|^gemini-(2|3-|3\.1-)", name))
+    return False
+
+
+_ROOM = {_H: 60000, _X: 60000}   # thinking counts against the reply limit: OpenAI "at least 25,000", Anthropic 64,000
+_ROOM_ELSE = 28000
+_MOST = 128000
+_STRATA_BUDGET = {_L: 2048, _H: 4096, _X: 8192}  # the user, 2026-12-12; Strata closes Qwen4's thinking there
+
+
+def strata_budget(model: str, level: str, profile: dict | None = None) -> int:
+    """Strata's reasoning_budget_tokens; 0 = none is sent. Glimmer gets none: a small one cut its thinking."""
+    return 0 if _is_glimmer(model, profile) else _STRATA_BUDGET.get(level, 0)
+
+
+def reply_limit(provider: str, model: str, level: str, reply: int, *, profile: dict | None = None) -> int | None:
+    """The token limit that goes out: the reply plus room for the thinking. None = nothing is sent. Only the tokens
+    that are written are billed."""
+    reply = int(reply)
+    if provider in GOOGLE or provider in _CLIS:
+        return None  # Google: keep the default of 65,536. The programs have limits of their own.
+    if provider == "Strata":
+        if _is_glimmer(model, profile):
+            return reply + _ROOM_ELSE
+        return reply + strata_budget(model, level, profile)
+    if provider in _LOCAL:
+        return reply
+    if not thinking(provider, model).options and not re.search(r"^grok.*(?<!non)-reasoning", (model or "").lower()):
+        return reply
+    return max(min(reply + _ROOM.get(level, _ROOM_ELSE), _MOST), min(reply, _MOST))
+
+
+def wait_seconds(provider: str) -> float:
+    """How long a request may take. Google asks for at least 15 minutes. The Anthropic API streams, so there it is the
+    time without a sign of life."""
+    return 300.0 if provider == "Anthropic" else 900.0
+
+
+def cache(provider: str, model: str) -> str:
+    """"preset": the node marks the system prompt to be kept. "automatic": the maker does it alone. "none": nothing is
+    billed."""
+    if provider == "Anthropic":
+        return "preset"
+    if provider == "OpenAI":
+        old = re.search(r"^(gpt-[34]|gpt-5($|-|\.[0-5])|o\d|chatgpt)", (model or "").lower())
+        return "automatic" if old else "preset"
+    return "none" if provider in _LOCAL else "automatic"
+
+
+PICTURE_MP = 2.0
+
+
+def picture_mp(value) -> float:
+    """The picture size in megapixels: never above 2, and 0 (once "full size") is 2 (the user, 2026-12-28)."""
+    try:
+        mp = float(value)
+    except (TypeError, ValueError):
+        return PICTURE_MP
+    return mp if 0 < mp < PICTURE_MP else PICTURE_MP
+
+
+# grok-4.6 and 4.7 write the whole prompt in their thinking and re-check it against every rule of a long preset: 7,000
+# to 11,000 thinking tokens at medium for a 400-token answer (measured 2026-12-02).
+_BRIEF = {_L: "\n\nDo not think. Write the prompt at once.",
+          _M: "\n\nThink briefly: settle the scene once, then write the prompt. Do not draft, count words, revise or "
+              "re-check it in your thinking."}
+
+
+def brief_note(provider: str, model: str, level: str) -> str:
+    """The sentence at the end of Grok's system prompt that keeps its thinking short, "" when it gets none."""
+    return _BRIEF.get(level, "") if provider in ("Grok (xAI)", "Grok (SuperGrok)") else ""
+
+
+def sent(provider: str, model: str, chosen: str | None, *, reply: int = 4096, picture: float = 0.0,
+         own_sampling: bool = False, card: bool = False, profile: dict | None = None,
+         reasoning: dict | None = None) -> dict:
+    """Everything a request gets, in words the screens show as they are. card: the model card's sampling is known."""
+    have = thinking(provider, model, profile=profile, reasoning=reasoning)
+    level, note = resolve(have, chosen)
+    if note and provider in ("Grok (xAI)", "Grok (SuperGrok)") and level == _L:
+        note = "xAI does not allow off here. Low is the least."
+    own = own_sampling and takes_sampling(provider, model)
+    sampling = "your own" if own else "the model card's" if card else "the maker's own"
+    keeps, mp = cache(provider, model), picture_mp(picture)
+    maker = _MAKER.get(provider)
+    words = [f"Pictures up to {mp:g} MP"]
+    if keeps == "preset":
+        words.append(f"preset kept {5 if provider == 'Anthropic' else 30} minutes")
+    words.append("your own sampling" if own else "the model card's sampling" if card else
+                 f"{maker}'s own sampling" if maker else "the server's own sampling")
+    return {"thinking": level or ("the maker's own" if have.options else "no control"), "note": note,
+            "sampling": sampling, "reply_limit": reply_limit(provider, model, level, reply, profile=profile),
+            "wait_seconds": wait_seconds(provider), "picture_mp": mp, "cache": keeps, "summary": " · ".join(words)}
