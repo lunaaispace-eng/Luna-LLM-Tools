@@ -63,7 +63,7 @@ class AnthropicProviderTest(unittest.TestCase):
         cfg = self.mod.PROVIDERS[A]
         self.assertEqual(cfg["env_var"], ["ANTHROPIC_API_KEY"])
         self.assertEqual((cfg["native_protocol"], cfg["needs_auth"], cfg["live_models"]), ("anthropic", True, True))
-        self.assertEqual(cfg["fallback_models"][0], "claude-opus-5-5")
+        self.assertEqual(cfg["fallback_models"][0], "claude-opus-5-6")
         self.assertIsNone(self.mod.PROVIDERS["Claude (Max)"]["env_var"], "the Max route stays keyless")
 
     def test_the_js_maps_carry_the_provider_with_the_same_fallback_list(self):

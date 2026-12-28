@@ -30,6 +30,7 @@ const PROVIDERS = {
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
+            "gemini-helium",
             // Gemini 3 series — all verified callable 2026-08-31;
             // 3.8-flash added 2026-10-04. 3.7-flash, 3.5-flash and
             // 3.1-flash-lite-preview removed 2026-10-12 (served by newer models).
@@ -59,6 +60,7 @@ const PROVIDERS = {
             "gemini-4-hydrogen",
             "gemini-4-carbon",
             "gemini-4-argon",
+            "gemini-helium",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -81,10 +83,7 @@ const PROVIDERS = {
             "grok-4.6",
             "grok-4.5",
             "grok-4.3",
-            "grok-4.20-multi-agent-0309",
-            "grok-4.20-0309-reasoning",
             "grok-4.20-0309-non-reasoning",
-            "grok-build-0.1",
         ],
     },
     "OpenAI": {
@@ -96,10 +95,12 @@ const PROVIDERS = {
         // the GPT-5.6 + GPT-6 families deliberately; see STATUS.md 2026-08-31
         // and 2026-10-04.
         fallback: [
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6.1-sol",
-            "gpt-6-sol",
+            "gpt-6.1-terra",
             "gpt-6-luna",
-            "gpt-6-astra",
             "gpt-5.6-sol",
             "gpt-5.6-terra",
             "gpt-5.6-luna",
@@ -112,7 +113,8 @@ const PROVIDERS = {
         needsAuth: true,
         envVar: "ANTHROPIC_API_KEY",
         // Kept in step with the Python fallback_models list.
-        fallback: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+        fallback: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-5",
+            "claude-opus-5-5"],
     },
     // Local models through LM Studio's server; the list comes from the server route.
     "LM Studio": {
@@ -136,14 +138,15 @@ const PROVIDERS = {
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-4-5"],
+        fallback: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-5",
+            "claude-opus-5-5"],
     },
     "Codex (ChatGPT)": {
         defaultUrl: "",
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"],
+        fallback: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-5.6-luna"],
     },
     "Grok (SuperGrok)": {
         defaultUrl: "",
@@ -157,8 +160,8 @@ const PROVIDERS = {
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash",
-            "gemini-3.1-pro"],
+        fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-helium",
+            "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-pro"],
     },
     "Custom": {
         defaultUrl: "",

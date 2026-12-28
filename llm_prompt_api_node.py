@@ -94,6 +94,7 @@ PROVIDERS = {
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
+            "gemini-helium",
             # Gemini 3 series. 3.8-flash added 2026-10-04 from a
             # live ListModels pass. Removed 2026-10-12 (served by newer models
             # when asked): 3.7-flash -> 3.8-flash, 3.5-flash -> 3.6-flash,
@@ -138,6 +139,7 @@ PROVIDERS = {
             "gemini-4-hydrogen",
             "gemini-4-carbon",
             "gemini-4-argon",  # GA on Vertex until 2027-10-13 or later
+            "gemini-helium",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -157,14 +159,12 @@ PROVIDERS = {
         # list below is only the no-key / offline fallback.
         "live_models": True,
         "fallback_models": [
+            # 4.3 is the only one whose thinking can be off, the 4.20 one never thinks.
             "grok-4.7",
             "grok-4.6",
             "grok-4.5",
             "grok-4.3",
-            "grok-4.20-multi-agent-0309",
-            "grok-4.20-0309-reasoning",
             "grok-4.20-0309-non-reasoning",
-            "grok-build-0.1",
         ],
     },
     "OpenAI": {
@@ -187,13 +187,15 @@ PROVIDERS = {
         "model_pattern": r"^gpt-(5\.6|6)",
         # No-key fallback only.
         "fallback_models": [
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
             "gpt-6.1-sol",
-            "gpt-6-sol",
+            "gpt-6.1-terra",
             "gpt-6-luna",
-            "gpt-6-astra",
-            "gpt-5.6-sol",    # highest quality
-            "gpt-5.6-terra",  # mid
-            "gpt-5.6-luna",   # cheapest / fastest
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
         ],
     },
     # The Anthropic API: Claude models on the user's own API credit (SPEC § 2,
@@ -210,14 +212,16 @@ PROVIDERS = {
         "live_models": True,
         "native_protocol": "anthropic",
         "model_pattern": r"^claude-(fable|mythos|opus|sonnet|haiku)-[5-9]",
-        # No-key fallback only. Prices per 1M tokens in / out (2026-11):
-        # Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50,
+        # No-key fallback only. Prices per 1M tokens in / out (2026-12):
+        # Opus $4 / $20, Sonnet $2 / $10, Haiku 5.5 $0.10 / $0.50,
         # Fable 5.2 $8 / $40.
         "fallback_models": [
-            "claude-opus-5-5",
-            "claude-sonnet-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-haiku-5-5",
             "claude-fable-5-2",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
         ],
     },
     # Local models through LM Studio's own REST API (2026-10-12: LM Studio already
@@ -264,15 +268,17 @@ PROVIDERS = {
         "live_models": False,
         "native_protocol": "claude_cli",
         "fallback_models": [
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
             "claude-sonnet-5-5",
             "claude-opus-5-5",
-            "claude-fable-5-1",
-            "claude-haiku-4-5",
         ],
     },
     "Codex (ChatGPT)": {
         # `codex exec`; prompt on stdin, images as temp PNGs via -i, read-only
-        # sandbox. gpt-6-astra left out on purpose: it empties the ChatGPT
+        # sandbox. Astra is left out on purpose: it empties the ChatGPT
         # quota in a few turns (agent-fleet rule, 2026-09-19).
         "base_url": "",
         "env_var": None,
@@ -281,11 +287,11 @@ PROVIDERS = {
         "native_protocol": "codex_cli",
         "fallback_models": [
             "gpt-6-luna",
-            "gpt-6-sol",
+            "gpt-6.2-sol",
             "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-6-sol",
             "gpt-5.6-luna",
-            "gpt-5.6-terra",
-            "gpt-5.6-sol",
         ],
     },
     "Grok (SuperGrok)": {
@@ -323,6 +329,7 @@ PROVIDERS = {
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
+            "gemini-helium",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
             "gemini-3.1-pro",
@@ -2490,13 +2497,6 @@ def _cli_workdir():
     return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
 
 
-def _cli_effort(reasoning_effort: str) -> str | None:
-    e = (reasoning_effort or "").lower()
-    if e in ("", "default"):
-        return None
-    return "low" if e == "none" else e
-
-
 def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float,
              env: dict | None = None):
     import subprocess
@@ -2553,11 +2553,11 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
             sp = Path(wd) / "system.md"
             sp.write_text(system, encoding="utf-8")
             cmd += ["--system-prompt-file", str(sp)]
-        effort = _cli_effort(reasoning_effort)
+        effort = _effort_for("Claude (Max)", model, reasoning_effort)
         if effort:
             cmd += ["--effort", effort]
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout, env=env)
+        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=_wait("Claude (Max)", timeout), env=env)
     result = None
     for ln in p.stdout.splitlines():
         try:
@@ -2575,11 +2575,12 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
     # Multiple entries describe usage, without identifying which model wrote the answer.
     used = next(iter(usage_by_model)) if isinstance(usage_by_model, dict) and len(usage_by_model) == 1 else None
     elapsed = time.perf_counter() - t0
-    print(f"[Luna-LLMPromptAPI] Claude (Max) | {used or 'model unconfirmed'} | {len(images)} image(s) | "
+    print(f"[Luna-LLMPromptAPI] Claude (Max) | {used or 'model unconfirmed'} | effort={effort or 'model default'} | "
+          f"{len(images)} image(s) | "
           f"time={elapsed:.2f}s (api {result.get('duration_api_ms', 0) / 1000:.1f}s)")
     u = result.get("usage") or {}
-    _note_run(seconds=round(elapsed, 2), served=used, tokens_in=u.get("input_tokens"),
-              tokens_out=u.get("output_tokens"))
+    tokens_in = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    _note_run(seconds=round(elapsed, 2), served=used, tokens_in=tokens_in or None, tokens_out=u.get("output_tokens"))
     return result.get("result") or ""
 
 
@@ -2641,7 +2642,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
         cmd = [exe, "exec", "-m", model, "-s", "read-only", "--skip-git-repo-check",
                "--ephemeral", "--color", "never", "--json", "-C", wd, "-o", str(out),
                *_CODEX_BARE, "-c", f"model_instructions_file={json.dumps(str(rules))}"]
-        effort = _cli_effort(reasoning_effort)
+        effort = _effort_for("Codex (ChatGPT)", model, reasoning_effort)
         if effort:
             cmd += ["-c", f'model_reasoning_effort="{effort}"']
         for i, b in enumerate(images):
@@ -2650,7 +2651,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
             cmd += ["-i", str(ip)]
         cmd.append("-")  # prompt from stdin
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=timeout, env=env)
+        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=_wait("Codex (ChatGPT)", timeout), env=env)
         answer = out.read_text(encoding="utf-8").strip() if out.is_file() else ""
     if not answer:
         raise RuntimeError(f"Codex CLI returned nothing (exit {p.returncode}): "
@@ -2665,7 +2666,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
         if isinstance(event, dict) and event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
             usage = event["usage"]
     thought = usage.get("reasoning_output_tokens")
-    print(f"[Luna-LLMPromptAPI] Codex (ChatGPT) | {model} | {len(images)} image(s) | "
+    print(f"[Luna-LLMPromptAPI] Codex (ChatGPT) | {model} | effort={effort or 'model default'} | {len(images)} image(s) | "
           f"prompt={usage.get('input_tokens')}, completion={usage.get('output_tokens')}, "
           f"reasoning={thought}, time={elapsed:.2f}s")
     _note_run(seconds=round(elapsed, 2), tokens_in=usage.get("input_tokens"),
@@ -2697,8 +2698,7 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     images = [b for _, b in pictures]
     env = {k: v for k, v in os.environ.items() if k not in ("XAI_API_KEY", "GROK_API_KEY")}
     env.update(_GROK_CLI_ENV)
-    effort = _cli_effort(reasoning_effort)  # "none" is "low" here; then the model's own levels (4.5 ends at high)
-    effort = _grok_effort(model, effort) or effort
+    effort = _effort_for("Grok (SuperGrok)", model, reasoning_effort)
     timeout = _wait("Grok (SuperGrok)", timeout)
     with _cli_workdir() as wd:
         agent = Path(wd) / "writer.md"
@@ -2767,16 +2767,11 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
 
 
 def _agy_slug(model: str, reasoning_effort: str) -> str:
-    """agy's model name: the level rides in it (gemini-3.8-flash-low / -medium / -high). 3.1 Pro has only low
-    and high; gemini-4-neon also has -xhigh, the other Gemini 4 models stop at -high (`agy models`, 2026-12-04)."""
-    effort = {"none": "low", "low": "low", "medium": "medium", "high": "high",
-              "xhigh": "xhigh", "max": "xhigh"}.get((reasoning_effort or "").lower(), "low")
+    """agy's model name: the level rides in it (gemini-3.8-flash-low / -medium / -high), so there is always one."""
     base = re.sub(r"-(low|medium|high|xhigh)$", "", model)
-    if effort == "xhigh" and not base.startswith("gemini-4-neon"):
-        effort = "high"
-    if "pro" in base and effort == "medium":
-        effort = "high"
-    return f"{base}-{effort}"
+    e = (reasoning_effort or "").lower()
+    chosen = {"none": "off", "default": "", "max": "xhigh"}.get(e, e)
+    return f"{base}-{rules.resolve(rules.thinking('Gemini (Antigravity)', base), chosen)[0] or 'low'}"
 
 
 # Keys that would put agy on a paid key instead of the Gemini login.
@@ -2803,6 +2798,7 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
     slug = _agy_slug(model, reasoning_effort)
+    timeout = _wait("Gemini (Antigravity)", timeout)
     with _cli_workdir() as wd, _cli_workdir() as home:
         # The files sit apart from the text, so a labelled image is named with its label.
         names = []
