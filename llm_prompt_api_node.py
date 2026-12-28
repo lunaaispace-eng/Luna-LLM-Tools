@@ -48,6 +48,7 @@ from .llm_prompt_node import (
     _canonical_preset_title,
     _build_canvas_profile,
     _tensor_to_base64_png,
+    _limit_base64_picture,
     _sample_video_frames,
     _resolve_model_settings,
     _refs_pictures,
@@ -290,8 +291,7 @@ PROVIDERS = {
     "Grok (SuperGrok)": {
         # `grok` CLI with XAI_API_KEY / GROK_API_KEY removed from ITS process
         # only - otherwise it bills the API key instead of the grok.com login.
-        # Images go in as ACP blocks on the command line, so they are
-        # downscaled to fit Windows' ~32k-character limit.
+        # Images go in as JSON content blocks in the prompt file.
         "base_url": "",
         "env_var": None,
         "needs_auth": False,
@@ -2673,9 +2673,6 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
     return answer
 
 
-_GROK_IMAGE_SIDE = 768  # longest side (the old sender's top size) of each image sent to the Grok CLI
-
-
 # What the Grok CLI must not load for a prompt: Claude's and Cursor's skills, rules and MCP servers, memory, subagents.
 # The MCP servers in Grok's own config.toml still start (nothing but that file turns them off); none reaches the model.
 _GROK_CLI_ENV = {f"GROK_{v}_{c}_ENABLED": "0" for v in ("CLAUDE", "CURSOR")
@@ -2725,16 +2722,15 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
             blocks = [{"type": "text", "text": body}]
             for label, b in pictures:
                 im = _Image.open(_stdio.BytesIO(_b64.b64decode(b))).convert("RGB")
-                im.thumbnail((_GROK_IMAGE_SIDE, _GROK_IMAGE_SIDE))
                 buf = _stdio.BytesIO()
-                im.save(buf, "JPEG", quality=85)
+                im.save(buf, "JPEG", quality=95)
                 if label:
                     blocks.append({"type": "text", "text": label})
                 blocks.append({"type": "image", "data": _b64.b64encode(buf.getvalue()).decode(),
                                "mimeType": "image/jpeg"})
             pf = Path(wd) / "prompt.json"
             pf.write_text(json.dumps(blocks), encoding="utf-8")
-            note = f"{len(images)} image(s) at <= {_GROK_IMAGE_SIDE}px"
+            note = f"{len(images)} image(s)"
         else:
             pf = Path(wd) / "prompt.md"
             pf.write_text(body, encoding="utf-8")
@@ -3751,8 +3747,8 @@ def write_prompt_api(
 
     # Vision content: base64 PNGs, already encoded by the caller. Empty
     # entries are dropped, as the node always did.
-    images_b64 = [b for b in (images_b64 or []) if b]
-    labelled = [(label, b) for label, b in (labelled_images or []) if b]
+    images_b64 = [_limit_base64_picture(b) for b in (images_b64 or []) if b]
+    labelled = [(label, _limit_base64_picture(b)) for label, b in (labelled_images or []) if b]
     media_log = ""
     if native_video:
         media_log = f"Video: native Gemini clip with embedded audio if present; sampling {gemini_video_fps:g} fps."

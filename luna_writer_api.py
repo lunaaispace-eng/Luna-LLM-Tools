@@ -155,7 +155,7 @@ def chat(*, provider: str, model_name: str, user_prompt: str, system_prompt: str
     messages: list[dict] = []
     if system_prompt and system_prompt.strip():
         messages.append({"role": "system", "content": system_prompt.strip()})
-    images = [b for b in (images_b64 or []) if b]
+    images = [_node()._limit_base64_picture(b) for b in (images_b64 or []) if b]
     text = str(user_prompt or "")
     messages.append({"role": "user",
                      "content": api._build_multimodal_user_content(text, images) if images else text})

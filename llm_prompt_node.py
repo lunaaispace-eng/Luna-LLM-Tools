@@ -49,6 +49,7 @@ from comfy_api.latest import io
 
 # Bundled output cleaner â€” no external dependencies
 from . import luna_naming
+from . import writer_rules as rules
 from .output_cleaner import (
     OutputCleanConfig, clean_model_output, normalize_prompt_separator, split_positive_negative, strip_code_fence_lines,
     negative_dropped, NEGATIVE_DROPPED_NOTE, NEGATIVE_UNASKED_NOTE, asks_for_negative,
@@ -601,7 +602,7 @@ def _downscale_pil_to_mp(pil_img, max_mp: float):
     encoding them at full size costs context and time for detail the vision
     encoder discards anyway. Aspect ratio is preserved.
     """
-    if not max_mp or max_mp <= 0:
+    if not max_mp or max_mp <= 0:  # the writers never pass 0: rules.picture_mp
         return pil_img
     w, h = pil_img.size
     budget = max_mp * 1_000_000
@@ -618,9 +619,23 @@ def _tensor_to_base64_png(tensor, max_mp: float = 0.0) -> str | None:
     if tensor.ndim == 4:
         tensor = tensor[0]
     array = (tensor * 255).clamp(0, 255).to(torch.uint8).cpu().numpy()
-    pil_img = _downscale_pil_to_mp(Image.fromarray(array, mode="RGB"), max_mp)
+    pil_img = _downscale_pil_to_mp(Image.fromarray(array, mode="RGB"), rules.picture_mp(max_mp))
     buf = BytesIO()
     pil_img.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def _limit_base64_picture(b64: str) -> str:
+    """A base64 picture from another pack, at most rules.PICTURE_MP large. A smaller one, or anything that is no
+    picture, comes back as it is."""
+    try:
+        with Image.open(BytesIO(base64.b64decode(b64))) as im:
+            if im.width * im.height <= rules.PICTURE_MP * 1_000_000:
+                return b64
+            buf = BytesIO()
+            _downscale_pil_to_mp(im.convert("RGB"), rules.PICTURE_MP).save(buf, format="PNG")
+    except Exception:
+        return b64
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
@@ -1238,7 +1253,7 @@ def _pil_to_content(pil, max_mp: float = 0.0) -> dict:
     Converts to RGB first: JPEG has no alpha, and an RGBA PIL (browser PNGs
     reaching luna_writer_api) would otherwise raise OSError on save.
     """
-    pil = _downscale_pil_to_mp(pil.convert("RGB"), max_mp)
+    pil = _downscale_pil_to_mp(pil.convert("RGB"), rules.picture_mp(max_mp))
     buf = BytesIO()
     pil.save(buf, format="JPEG", quality=95)
     b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
