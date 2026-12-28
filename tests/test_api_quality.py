@@ -76,7 +76,7 @@ class ApiQualityTest(unittest.TestCase):
         self.assertEqual(stats["seconds"], 1.5)
         self.assertEqual(stats["tokens_out"], 12)
         self.assertEqual(stats["quality"], "fast")
-        self.assertEqual(stats["level"], "none")
+        self.assertEqual(stats["level"], "off")
         self.assertNotIn("served", stats)
 
     def test_node_returns_ui_stats(self):

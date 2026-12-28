@@ -116,7 +116,12 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(level, H)
         self.assertIn("not on this model", note)
         self.assertEqual(self.level("Grok (xAI)", "grok-4.3", H)[0], M)
-        self.assertEqual(self.level("Gemini (Antigravity)", "gemini-3.1-pro", M)[0], L)
+        self.assertEqual(self.level("Gemini", "gemini-4-carbon", X)[0], H)
+
+    def test_medium_is_high_where_only_low_and_high_exist(self):
+        """Strata's own rule for Qwen4, and what Antigravity always did for 3.1 Pro."""
+        self.assertEqual(self.level("Gemini (Antigravity)", "gemini-3.1-pro", M)[0], H)
+        self.assertEqual(self.level("Strata", "qwen4-x", M, profile=QWEN)[0], H)
 
     def test_off_where_it_does_not_exist_becomes_the_lowest_and_says_so(self):
         level, note = self.level("OpenAI", "gpt-6.3-astra", OFF)

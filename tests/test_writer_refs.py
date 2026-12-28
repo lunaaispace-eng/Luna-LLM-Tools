@@ -70,7 +70,6 @@ class _Base:
         rec = _Recorder(reply)
         patches = {name: rec.make(name) for name in SENDS + ("_send_agy_cli",)}
         patches["_resolve_api_key"] = lambda *a, **k: "k"
-        patches["_gemini_create_cached_content"] = lambda **k: None
         with mock.patch.multiple(self.api, **patches), contextlib.redirect_stdout(io.StringIO()):
             out = self.api.LLMPromptAPINode.execute(**_node_kw(**kw))
         name, args, kwargs = rec.one()
@@ -292,7 +291,7 @@ class GeminiRouteTest(_Base, unittest.TestCase):
                 pass
         with mock.patch("google.genai.Client", _Client), contextlib.redirect_stdout(io.StringIO()):
             self.api._send_gemini_native("", "k", "gemini-3.6-flash", [{"role": "user", "content": "R"}], {}, "text",
-                                         [], 0, "None", None, 10.0, audio=[b"RIFF0", ("Song (1.00 s)", b"RIFF1")])
+                                         [], 0, "None", 10.0, audio=[b"RIFF0", ("Song (1.00 s)", b"RIFF1")])
         parts = seen["contents"][-1].parts
         self.assertEqual([(p.text, getattr(p.inline_data, "data", None)) for p in parts],
                          [("R", None), (None, b"RIFF0"), ("Song (1.00 s)", None), (None, b"RIFF1")])

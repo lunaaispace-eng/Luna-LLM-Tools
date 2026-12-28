@@ -49,7 +49,6 @@ class _Writers:
         rec = _Recorder(reply)
         patches = {name: rec.make(name) for name in SENDS}
         patches["_resolve_api_key"] = lambda *a, **k: "k"
-        patches["_gemini_create_cached_content"] = lambda **k: None
         with mock.patch.multiple(self.api, **patches), contextlib.redirect_stdout(io.StringIO()):
             out = self.api.LLMPromptAPINode.execute(**_node_kw(**kw))
         content = rec.messages()[-1]["content"]

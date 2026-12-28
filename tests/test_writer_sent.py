@@ -1,0 +1,277 @@
+"""What really leaves for each maker (Luna-LLMPromptAPI). The HTTP call and both SDK clients are recorders, so these
+tests read the request itself, not a setting on its way there. No network, key, CLI or model is touched."""
+import contextlib
+import io
+import json
+import unittest
+import urllib.error
+from types import SimpleNamespace
+from unittest import mock
+
+import _comfy
+
+SYS = "You write one prompt. " * 300   # long enough to be kept in a cache
+SAMPLING = ("temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty", "min_p", "repeat_penalty",
+            "repetition_penalty")
+SLIDERS = dict(temperature=0.7, top_p=0.9, top_k=0, presence_penalty=0.3, frequency_penalty=0.3)
+
+
+class Http:
+    """Stands in for urllib's urlopen: keeps each request, answers like an OpenAI-compatible server or raises."""
+
+    def __init__(self, *errors):
+        self.errors, self.requests, self.timeouts = list(errors), [], []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        self.timeouts.append(timeout)
+        if self.errors:
+            raise self.errors.pop(0)
+        body = json.dumps({"model": "m", "choices": [{"message": {"content": "A prompt"}, "finish_reason": "stop"}],
+                           "usage": {"prompt_tokens": 5, "completion_tokens": 1}}).encode()
+        return contextlib.nullcontext(SimpleNamespace(read=lambda: body))
+
+    @property
+    def body(self):
+        return json.loads(self.requests[-1].data)
+
+    def header(self, name):
+        return {k.lower(): v for k, v in self.requests[-1].header_items()}.get(name)
+
+
+class Google:
+    """Stands in for google.genai.Client."""
+
+    def __init__(self):
+        self.calls, self.options = [], []
+
+    def __call__(self, **kw):
+        self.options.append(kw.get("http_options"))
+
+        def generate(model, contents, config):
+            self.calls.append((model, config))
+            part = SimpleNamespace(text="A prompt", thought=False)
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]),
+                                                               finish_reason="STOP")],
+                                   model_version=model, usage_metadata=None)
+        return SimpleNamespace(models=SimpleNamespace(generate_content=generate), close=lambda: None)
+
+    @property
+    def config(self):
+        return self.calls[-1][1]
+
+
+class Claude:
+    """Stands in for the anthropic client."""
+
+    def __init__(self, *errors):
+        self.errors, self.calls, self.clients = list(errors), [], []
+
+    def __call__(self, key, base="", timeout=0.0, max_retries=2):
+        self.clients.append((timeout, max_retries))
+        msg = SimpleNamespace(content=[SimpleNamespace(type="text", text="A prompt")], stop_reason="end_turn",
+                              stop_details=None, model="claude", usage=SimpleNamespace(input_tokens=1, output_tokens=1))
+
+        def stream(**kw):
+            self.calls.append(kw)
+            if self.errors:
+                raise self.errors.pop(0)
+            return contextlib.nullcontext(SimpleNamespace(get_final_message=lambda: msg))
+        return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _comfy.load("llm_prompt_api_node")
+        cls.rules = _comfy.load("writer_rules")
+
+    def write(self, provider, model, *, http=None, google=None, claude=None, **kw):
+        """One write with recorders in place; returns (recorder, console text)."""
+        http, google, claude = http or Http(), google or Google(), claude or Claude()
+        kw = {"thinking": "recommended", "custom_system_prompt": SYS, "user_prompt": "a fox", **SLIDERS, **kw}
+        out = io.StringIO()
+        with mock.patch.object(self.mod.urllib.request, "urlopen", http), \
+                mock.patch("google.genai.Client", google), \
+                mock.patch.object(self.mod, "_anthropic_client", claude), \
+                mock.patch.object(self.mod.time, "sleep"), \
+                mock.patch.object(self.mod, "_resolve_api_key", return_value="secret-key-123"), \
+                contextlib.redirect_stdout(out):
+            try:
+                self.mod.write_prompt_api(provider=provider, model_name=model, **kw)
+            except RuntimeError as exc:
+                self.error = str(exc)
+        self.stats = dict(self.mod._run_stats())
+        rec = {"Gemini": google, "Gemini (Vertex)": google, "Anthropic": claude}.get(provider, http)
+        return rec, out.getvalue()
+
+
+class SentTests(Base):
+    def test_the_recommended_level_leaves(self):
+        self.assertEqual(self.write("OpenAI", "gpt-6.3-astra")[0].body["reasoning_effort"], "medium")
+        self.assertEqual(self.write("Grok (xAI)", "grok-4.7")[0].body["reasoning_effort"], "low")
+        self.assertEqual(self.write("Grok (xAI)", "grok-4.3")[0].body["reasoning_effort"], "none")
+        self.assertEqual(self.write("Anthropic", "claude-fable-5-2")[0].calls[0]["output_config"], {"effort": "high"})
+        for provider in ("Gemini", "Gemini (Vertex)"):
+            for model, level in (("gemini-4-neon", "HIGH"), ("gemini-3.8-flash", "MEDIUM"), ("gemini-helium", "HIGH")):
+                config = self.write(provider, model)[0].config
+                self.assertEqual(str(getattr(config.thinking_config.thinking_level, "value",
+                                             config.thinking_config.thinking_level)).upper(), level, model)
+        self.assertIsNone(self.write("Gemini", "gemini-flash-latest")[0].config.thinking_config)
+
+    def test_the_chosen_level_wins_over_the_old_widgets(self):
+        body = self.write("OpenAI", "gpt-6.3-astra", thinking="high", quality="fast", reasoning_effort="low")[0].body
+        self.assertEqual(body["reasoning_effort"], "high")
+        config = self.write("Gemini", "gemini-4-neon", thinking="low", quality="ultra",
+                            gemini_thinking_level="xhigh")[0].config
+        self.assertIn("LOW", str(config.thinking_config.thinking_level).upper())
+
+    def test_no_sampling_leaves_for_a_cloud_model(self):
+        for provider, model in (("OpenAI", "gpt-6.3-astra"), ("OpenAI", "gpt-6-luna"), ("Grok (xAI)", "grok-4.7"),
+                                ("Grok (xAI)", "grok-4.20-0309-non-reasoning")):
+            for level in ("recommended", "off"):
+                body = self.write(provider, model, thinking=level)[0].body
+                self.assertFalse(set(SAMPLING) & set(body), (model, level, body.keys()))
+        for provider in ("Gemini", "Gemini (Vertex)"):
+            for model in ("gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-4-neon"):
+                config = self.write(provider, model)[0].config
+                self.assertEqual((config.temperature, config.top_p, config.top_k), (None, None, None), model)
+        self.assertFalse(set(SAMPLING) & set(self.write("Anthropic", "claude-sonnet-5-6")[0].calls[0]))
+
+    def test_own_sampling_is_kept(self):
+        body = self.write("Grok (xAI)", "grok-4.7", auto_settings=False)[0].body
+        self.assertEqual((body["temperature"], body["top_p"]), (0.7, 0.9))
+        self.assertEqual(self.stats["sent"]["sampling"], "your own")
+        body = self.write("OpenAI", "gpt-6-luna", auto_settings=False, thinking="off")[0].body
+        self.assertEqual(body["temperature"], 0.7)
+        config = self.write("Gemini", "gemini-3.8-flash", auto_settings=False)[0].config
+        self.assertIsNone(config.temperature)
+
+    def test_openai_keeps_only_the_preset(self):
+        body = self.write("OpenAI", "gpt-6.3-astra", images_b64=["AAA"])[0].body
+        self.assertEqual(body["prompt_cache_options"], {"mode": "explicit"})
+        system, user = body["messages"]
+        self.assertEqual([p["type"] for p in system["content"]], ["text"])
+        self.assertTrue(system["content"][0]["text"].startswith(SYS.strip()))
+        self.assertEqual(system["content"][0]["prompt_cache_breakpoint"], {"mode": "explicit"})
+        self.assertNotIn("prompt_cache_breakpoint", json.dumps(user))
+        old = self.write("OpenAI", "gpt-5.5")[0].body
+        self.assertNotIn("prompt_cache_options", old)
+        self.assertIsInstance(old["messages"][0]["content"], str)
+
+    def test_openai_a_short_preset_is_not_marked(self):
+        body = self.write("OpenAI", "gpt-6.3-astra", custom_system_prompt="Answer in JSON.")[0].body
+        self.assertEqual(body["prompt_cache_options"], {"mode": "explicit"})
+        self.assertNotIn("prompt_cache_breakpoint", json.dumps(body))
+
+    def test_claude_keeps_the_preset(self):
+        call = self.write("Anthropic", "claude-sonnet-5-6", enable_caching=False)[0].calls[0]
+        self.assertEqual(call["system"][0]["cache_control"], {"type": "ephemeral"})
+
+    def test_grok_gets_one_id_per_preset(self):
+        one = self.write("Grok (xAI)", "grok-4.7", user_prompt="a")[0].header("x-grok-conv-id")
+        two = self.write("Grok (xAI)", "grok-4.7", user_prompt="b")[0].header("x-grok-conv-id")
+        other = self.write("Grok (xAI)", "grok-4.7", custom_system_prompt="Another preset")[0].header("x-grok-conv-id")
+        self.assertTrue(one)
+        self.assertEqual(one, two)
+        self.assertNotEqual(one, other)
+        self.assertIsNone(self.write("OpenAI", "gpt-6-luna")[0].header("x-grok-conv-id"))
+
+    def test_google_has_no_cache_of_ours_and_no_reply_limit(self):
+        self.assertFalse(hasattr(self.mod, "_gemini_create_cached_content"))
+        for model in ("gemini-4-neon", "gemini-3.1-pro-preview"):
+            config = self.write("Gemini", model, enable_caching=True)[0].config
+            self.assertIsNone(config.cached_content)
+            self.assertIsNone(config.max_output_tokens)
+
+    def test_room_for_thinking(self):
+        self.assertEqual(self.write("OpenAI", "gpt-6.3-astra")[0].body["max_completion_tokens"], 32096)
+        self.assertEqual(self.write("Grok (xAI)", "grok-4.7", thinking="high")[0].body["max_completion_tokens"], 64096)
+        self.assertEqual(self.write("Anthropic", "claude-fable-5-2")[0].calls[0]["max_tokens"], 64096)
+
+    def test_waiting_time(self):
+        self.assertEqual(self.write("OpenAI", "gpt-6.3-astra")[0].timeouts, [900.0])
+        self.assertEqual(self.write("Grok (xAI)", "grok-4.7")[0].timeouts, [900.0])
+        self.assertEqual(self.write("Anthropic", "claude-sonnet-5-6")[0].clients[0][0], 300.0)
+        self.assertEqual(self.write("Gemini", "gemini-4-neon")[0].options[0].timeout, 900000)
+
+    def test_a_late_answer_is_not_paid_twice(self):
+        import anthropic
+        for provider, model in (("OpenAI", "gpt-6.3-astra"), ("Grok (xAI)", "grok-4.7"), ("Custom", "m")):
+            http = Http(TimeoutError())
+            self.write(provider, model, http=http, server_url="http://127.0.0.1:9/v1")
+            self.assertEqual(len(http.requests), 1, provider)
+            self.assertIn("900", self.error)
+        claude = Claude(anthropic.APITimeoutError(request=None))
+        self.write("Anthropic", "claude-sonnet-5-6", claude=claude)
+        self.assertEqual((len(claude.calls), claude.clients[0][1]), (1, 0))
+
+    def test_a_busy_provider_is_asked_again(self):
+        import anthropic
+        for code in (429, 503):
+            http = Http(urllib.error.HTTPError("u", code, "busy", {}, io.BytesIO(b"busy")))
+            self.write("OpenAI", "gpt-6.3-astra", http=http)
+            self.assertEqual(len(http.requests), 2, code)
+        busy = anthropic.RateLimitError.__new__(anthropic.RateLimitError)
+        busy.message, busy.status_code, busy.response = "busy", 429, None
+        claude = Claude(busy)
+        self.write("Anthropic", "claude-sonnet-5-6", claude=claude)
+        self.assertEqual(len(claude.calls), 2)
+
+    def test_a_failure_is_in_the_log(self):
+        reason = json.dumps({"error": {"message": "image exceeds 10 MB maximum secret-key-123 " + "x" * 2000}}).encode()
+        http = Http(urllib.error.HTTPError("https://api.openai.com/v1", 400, "bad", {}, io.BytesIO(reason)))
+        _, log = self.write("OpenAI", "gpt-6.3-astra", http=http, images_b64=["PICTUREDATA"])
+        failed = [line for line in log.splitlines() if "FAILED" in line]
+        self.assertEqual(len(failed), 1, log)
+        for word in ("OpenAI", "gpt-6.3-astra", "400", "image exceeds 10 MB"):
+            self.assertIn(word, failed[0])
+        self.assertLess(len(failed[0]), 420)
+        self.assertNotIn("secret-key-123", failed[0])
+        self.assertNotIn("PICTUREDATA", log)
+
+    def test_sonnet_5_6_has_the_fallback(self):
+        for model in ("claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-5"):
+            self.assertEqual(self.write("Anthropic", model)[0].calls[0].get("fallbacks"), "default", model)
+        self.assertNotIn("fallbacks", self.write("Anthropic", "claude-haiku-5-5")[0].calls[0])
+
+    def test_grok_gets_the_note_with_a_reviewed_preset(self):
+        title = "MiniMax H3 T2V Architect"
+        system = self.mod.load_system_prompts()[title]
+        kw = dict(custom_system_prompt="", system_prompt=title, reviewed_system_prompt=system, split_output=False)
+        text = self.write("Grok (xAI)", "grok-4.7", **kw)[0].body["messages"][0]["content"]
+        self.assertEqual(text, system + self.rules.brief_note("Grok (xAI)", "grok-4.7", "low"))
+        body = self.write("OpenAI", "gpt-6.3-astra", **kw)[0].body
+        self.assertEqual(body["messages"][0]["content"][0]["text"], system)
+
+    def test_an_unknown_server_gets_nothing_it_did_not_ask_for(self):
+        body = self.write("Custom", "some-model", server_url="http://127.0.0.1:9/v1")[0].body
+        self.assertEqual(sorted(body), ["max_tokens", "messages", "model"])
+        self.assertEqual(body["max_tokens"], 4096)
+
+
+class AgreementTests(Base):
+    """The record of a run, the console and the request name the same level."""
+
+    LEVEL = {"OpenAI": lambda r: r.body.get("reasoning_effort"), "Grok (xAI)": lambda r: r.body.get("reasoning_effort"),
+             "Anthropic": lambda r: (r.calls[0].get("output_config") or {}).get("effort"),
+             "Gemini": lambda r: r.config.thinking_config and r.config.thinking_config.thinking_level,
+             "Gemini (Vertex)": lambda r: r.config.thinking_config and r.config.thinking_config.thinking_level}
+
+    def test_record_console_and_request_agree(self):
+        for provider, read in self.LEVEL.items():
+            for model in self.mod.PROVIDERS[provider]["fallback_models"]:
+                for chosen in ("recommended", *self.rules.LEVELS):
+                    with self.subTest(provider=provider, model=model, chosen=chosen):
+                        rec, log = self.write(provider, model, thinking=chosen)
+                        went = read(rec)
+                        went = str(getattr(went, "value", went) or "").lower()
+                        want = self.rules.sent(provider, model, chosen)
+                        self.assertEqual(self.stats["sent"], want)
+                        shown = "" if want["thinking"] in ("no control", "the maker's own") else want["thinking"]
+                        self.assertEqual({"none": "off"}.get(went, went), shown)
+                        self.assertIn(f"thinking={want['thinking']}", log)
+
+
+if __name__ == "__main__":
+    unittest.main()

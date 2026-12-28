@@ -115,7 +115,6 @@ class WriterApiCoreTest(unittest.TestCase):
         rec = _Recorder(reply)
         patches = {name: rec.make(name) for name in SENDS}
         patches["_resolve_api_key"] = lambda *a, **k: key
-        patches["_gemini_create_cached_content"] = lambda **k: None
         with mock.patch.multiple(self.mod, **patches), contextlib.redirect_stdout(io.StringIO()):
             yield rec
 
@@ -140,7 +139,8 @@ class WriterApiCoreTest(unittest.TestCase):
             with self.subTest(provider=provider):
                 _, rec = self._execute(provider=provider, system_prompt=title, custom_system_prompt="",
                                        split_output=False, reviewed_system_prompt=system)
-                self.assertEqual(rec.messages()[0], {"role": "system", "content": system})
+                note = self.mod.rules.brief_note(provider, "", "low")  # Grok's, "" for OpenAI
+                self.assertEqual(rec.messages()[0], {"role": "system", "content": system + note})
         with self._patched() as rec, self.assertRaisesRegex(ValueError, "reviewed"):
             self.Node.execute(**_node_kw(system_prompt=title, custom_system_prompt="", split_output=False,
                                          reviewed_system_prompt="This was changed."))
@@ -182,7 +182,7 @@ class WriterApiCoreTest(unittest.TestCase):
                 self.assertEqual(name, send)
                 want = json.loads(json.dumps(EXPECTED_MESSAGES))
                 if provider == "Grok (SuperGrok)":  # the node's default effort is low: the thinking note follows
-                    want[0]["content"] += self.mod._GROK_BRIEF_NOTE
+                    want[0]["content"] += self.mod.rules.brief_note(provider, model, "low")
                 self.assertEqual(_norm(args[1]), want)
                 self.assertEqual(args[2:], (120.0, "low"))
                 self.assertEqual(out.args, ("A", "B", ""))
@@ -237,10 +237,11 @@ class WriterApiCoreTest(unittest.TestCase):
                          "\n\nREFERENCE CONTEXT:\nfox, winter\n\nUSER REQUEST:\na red fox in snow")
 
     def test_chat_completion_call_openai_custom_grok(self):
-        cases = (("OpenAI", "", "https://api.openai.com/v1"),
-                 ("Custom", "http://localhost:1234/v1/", "http://localhost:1234/v1"),
-                 ("Grok (xAI)", "", "https://api.x.ai/v1"))
-        for provider, url, base in cases:
+        # Values set by hand go where the maker takes them: not to an OpenAI model that always thinks.
+        cases = (("OpenAI", "", "https://api.openai.com/v1", False, "low"),
+                 ("Custom", "http://localhost:1234/v1/", "http://localhost:1234/v1", True, "default"),
+                 ("Grok (xAI)", "", "https://api.x.ai/v1", True, "low"))
+        for provider, url, base, own, effort in cases:
             with self.subTest(provider=provider):
                 # split off: the call's shape only (Grok's paired JSON is test_grok_pair_schema).
                 _, rec = self._execute(provider=provider, server_url=url, model_name="m-1",
@@ -252,10 +253,10 @@ class WriterApiCoreTest(unittest.TestCase):
                 kw.pop("messages")
                 self.assertEqual(kw, dict(
                     provider=provider, base_url=base, api_key="k", model="m-1",
-                    sampling={"temperature": 0.7, "top_p": 0.9, "top_k": 0, "presence_penalty": 0.0,
-                              "frequency_penalty": 0.0, "max_tokens": 4096, "seed": 7},
+                    sampling={**({"temperature": 0.7, "top_p": 0.9, "top_k": 0, "presence_penalty": 0.0,
+                                  "frequency_penalty": 0.0} if own else {}), "max_tokens": 4096, "seed": 7},
                     output_format="text", stop_sequences=["END", "---"], timeout=120.0,
-                    extra_body=None, response_format_override=None, reasoning_effort="low"))
+                    extra_body=None, response_format_override=None, reasoning_effort=effort))
 
     def test_grok_pair_schema(self):
         reply = json.dumps({"positive": "P", "negative": "N"})
@@ -284,10 +285,9 @@ class WriterApiCoreTest(unittest.TestCase):
         self.assertEqual(kw, dict(
             base_url="https://generativelanguage.googleapis.com/v1beta", api_key="k",
             model="gemini-3.6-flash",
-            sampling={"temperature": 0.7, "top_p": 0.9, "top_k": 0, "presence_penalty": 0.0,
-                      "frequency_penalty": 0.0, "max_tokens": 4096, "seed": 0},
+            sampling={"max_tokens": 4096, "seed": 0},  # Google ignores values set by hand
             output_format="text", stop_sequences=[], thinking_budget=5, thinking_level="high",
-            cached_content_name=None, timeout=120.0, video=None, video_fps=2.0,
+            timeout=120.0, video=None, video_fps=2.0,
             include_thoughts=False, audio=[], vertex=False))
 
     def test_output_formats_json_and_list(self):
@@ -383,7 +383,7 @@ class WriterApiCoreTest(unittest.TestCase):
             "auto_settings", "reasoning_effort", "server_url", "validate", "frames", "video",
             "video_input_mode", "video_sample_frames", "gemini_video_fps", "quality",
             "min_p", "repeat_penalty", "context_length", "unload_after_run", "audio", "asset_brief",
-            "labelled_images", "reviewed_system_prompt"])
+            "labelled_images", "reviewed_system_prompt", "thinking"])
         self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values()))
         schema = self._schema()
         widgets = {i.id: getattr(i, "default", None) for i in schema.inputs}

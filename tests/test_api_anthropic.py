@@ -138,13 +138,13 @@ class AnthropicProviderTest(unittest.TestCase):
             self.assertNotIn(banned, req)
         self.assertEqual(req["output_config"], {"effort": "medium"})
         self.assertEqual(req["thinking"], {"type": "adaptive", "display": "summarized"})
-        self.assertEqual(req["max_tokens"], 4096 + 16000, "room for thinking on top of the reply ceiling")
+        self.assertEqual(req["max_tokens"], 4096 + 28000, "room for thinking on top of the reply ceiling")
         self.assertEqual(req["stop_sequences"], ["END"])
         self.assertEqual((req["betas"], req["fallbacks"]), (["server-side-fallback-2026-07-01"], "default"))
         haiku = self.mod._anthropic_request("claude-haiku-5-5", [{"role": "user", "content": "x"}], 32000, [],
                                             "xhigh", False)
         self.assertNotIn("fallbacks", haiku, "Haiku 5.5 has no server-side fallback")
-        self.assertEqual(haiku["max_tokens"], 32000 + 48000)
+        self.assertEqual(haiku["max_tokens"], 32000 + 60000)
         self.assertNotIn("stop_sequences", haiku)
         old = self.mod._anthropic_request("claude-haiku-4-5", [{"role": "user", "content": "x"}], 4096, [], "low", False)
         self.assertNotIn("thinking", old)
@@ -193,7 +193,7 @@ class AnthropicProviderTest(unittest.TestCase):
                 self.mod._send_anthropic("", "k", "claude-opus-5-5", [{"role": "user", "content": "U"}], 4096, [],
                                          120.0, "low", False)
 
-    def test_high_effort_gets_the_long_timeout(self):
+    def test_the_stream_may_be_silent_for_five_minutes(self):
         seen = {}
 
         def client(key, base, timeout=0.0, max_retries=2):
@@ -202,7 +202,7 @@ class AnthropicProviderTest(unittest.TestCase):
         with mock.patch.object(self.mod, "_anthropic_client", side_effect=client), self.quiet():
             self.mod._send_anthropic("", "k", "claude-opus-5-5", [{"role": "user", "content": "U"}], 4096, [],
                                      120.0, "xhigh", False)
-        self.assertEqual(seen["timeout"], self.mod._HIGH_EFFORT_TIMEOUT)
+        self.assertEqual(seen["timeout"], 300.0)
 
     def test_a_refusal_raises_with_its_category(self):
         msg = _message([], stop="refusal", details=SimpleNamespace(category="cyber", explanation="no"))

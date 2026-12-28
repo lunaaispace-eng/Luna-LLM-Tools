@@ -46,7 +46,7 @@ class ModelReporting(unittest.TestCase):
             client.return_value.models.generate_content.return_value = SimpleNamespace(
                 candidates=[], usage_metadata=None, model_version=None)
             self.mod._send_gemini_native("", "k", "gemini-3.6-flash", [{"role": "user", "content": "x"}],
-                                         {}, "text", [], 0, "None", None, 10.0)
+                                         {}, "text", [], 0, "None", 10.0)
         self.assertNotIn("served", self.mod._run_stats())
 
     def test_anthropic_missing_model(self):

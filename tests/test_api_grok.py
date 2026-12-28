@@ -39,13 +39,11 @@ class GrokTest(unittest.TestCase):
 
     # ---- the thinking note ----
     def test_note_only_at_low_and_medium(self):
-        n = self.mod._grok_brief_note
+        n = self.mod.rules.brief_note
         for p in ("Grok (xAI)", "Grok (SuperGrok)"):
-            for eff, want in (("none", True), ("low", True), ("medium", True), ("high", False), ("xhigh", False),
-                              ("default", False)):
-                self.assertEqual(bool(n(p, "grok-4.7", eff)), want, (p, eff))
-        self.assertEqual(n("Grok (xAI)", "grok-4.3", "none"), "")
-        self.assertEqual(n("Grok (xAI)", "grok-4.20-0309-reasoning", "medium"), "")
+            for level, want in (("low", True), ("medium", True), ("high", False), ("xhigh", False), ("", False),
+                                ("off", False)):
+                self.assertEqual(bool(n(p, "grok-4.7", level)), want, (p, level))
         for p in ("OpenAI", "Gemini", "Anthropic", "Claude (Max)", "Codex (ChatGPT)", "Custom"):
             self.assertEqual(n(p, "grok-4.7", "medium"), "", p)
 
@@ -66,12 +64,14 @@ class GrokTest(unittest.TestCase):
         return first["content"] if first["role"] == "system" else None
 
     def test_note_reaches_the_system_prompt_last(self):
-        note = self.mod._GROK_BRIEF_NOTE
+        note = "in your thinking."
         for p in ("Grok (xAI)", "Grok (SuperGrok)"):
-            for quality in ("fast", "normal"):
+            for quality, level in (("fast", "low"), ("normal", "medium")):
                 s = self._system(p, "grok-4.7", custom_system_prompt="RULES", quality=quality)
-                self.assertTrue(s.startswith("RULES") and s.endswith(note), (p, quality))
-            self.assertNotIn(note, self._system(p, "grok-4.7", custom_system_prompt="RULES", quality="quality"))
+                self.assertTrue(s.startswith("RULES") and s.endswith(self.mod.rules.brief_note(p, "grok-4.7", level)),
+                                (p, quality))
+            s = self._system(p, "grok-4.7", custom_system_prompt="RULES", quality="quality")
+            self.assertTrue(s.endswith("no markdown fences."), s)
             self.assertIsNone(self._system(p, "grok-4.7", quality="fast"))  # no preset, no rules to re-check
         self.assertNotIn(note, self._system("OpenAI", "gpt-6-luna", custom_system_prompt="RULES", quality="quality"))
         self.assertNotIn(note, self._system("Codex (ChatGPT)", "gpt-5.6-sol", custom_system_prompt="RULES",
@@ -109,22 +109,18 @@ class GrokTest(unittest.TestCase):
                 return seen, out.getvalue(), str(e)
         return seen, out.getvalue(), None
 
-    def test_timeout_floor_by_effort(self):
-        for eff, want in (("low", 180.0), ("medium", 300.0), ("high", 600.0), ("xhigh", 900.0), ("default", 600.0)):
-            self.assertEqual(self._post("Grok (xAI)", "grok-4.7", eff, 120.0)[0], [want], eff)
-        self.assertEqual(self._post("Grok (xAI)", "grok-4.7", "low", 500.0)[0], [500.0])
-        self.assertEqual(self._post("Grok (xAI)", "grok-4.20-0309-non-reasoning", "low", 120.0)[0], [120.0])
-        self.assertEqual(self._post("Grok (xAI)", "grok-4.3", "none", 120.0)[0], [120.0])
-        # Other providers keep their own rule.
-        self.assertEqual(self._post("OpenAI", "gpt-6-luna", "medium", 120.0)[0], [120.0])
-        self.assertEqual(self._post("OpenAI", "gpt-6-luna", "high", 120.0)[0], [300.0])
+    def test_every_level_gets_fifteen_minutes(self):
+        for eff in ("low", "medium", "high", "xhigh", "default"):
+            self.assertEqual(self._post("Grok (xAI)", "grok-4.7", eff, 120.0)[0], [900.0], eff)
+        self.assertEqual(self._post("Grok (xAI)", "grok-4.7", "low", 1200.0)[0], [1200.0])  # a caller may give more
+        self.assertEqual(self._post("OpenAI", "gpt-6-luna", "medium", 120.0)[0], [900.0])
 
     def test_no_second_billed_call_after_a_timeout(self):
         seen, _, err = self._post("Grok (xAI)", "grok-4.7", "medium", 120.0, fail=True)
         self.assertEqual(len(seen), 1)
-        self.assertIn("300", err)
+        self.assertIn("900", err)
         self.assertEqual(len(self._post("Grok (xAI)", "grok-4.20-0309-reasoning", "low", 120.0, fail=True)[0]), 1)
-        self.assertEqual(len(self._post("OpenAI", "gpt-6-luna", "none", 10.0, fail=True)[0]), 2)
+        self.assertEqual(len(self._post("OpenAI", "gpt-6-luna", "none", 10.0, fail=True)[0]), 1)
 
     def test_console_shows_thinking_tokens(self):
         _, out, _ = self._post("Grok (xAI)", "grok-4.7", "medium", 120.0)
@@ -182,13 +178,13 @@ class GrokTest(unittest.TestCase):
 
     def test_cli_effort_timeout_and_stats(self):
         msgs = [{"role": "user", "content": "U"}]
-        for eff, sent, floor in (("none", "low", 180.0), ("medium", "medium", 300.0), ("xhigh", "xhigh", 900.0)):
+        for eff, sent in (("none", "low"), ("medium", "medium"), ("xhigh", "xhigh")):
             r = self._cli(msgs, effort=eff)
             self.assertEqual(r["cmd"][r["cmd"].index("--reasoning-effort") + 1], sent)
-            self.assertEqual(r["timeout"], floor)
-        r = self._cli(msgs, effort="default", timeout=700.0)
+            self.assertEqual(r["timeout"], 900.0)
+        r = self._cli(msgs, effort="default", timeout=1200.0)
         self.assertNotIn("--reasoning-effort", r["cmd"])
-        self.assertEqual(r["timeout"], 700.0)
+        self.assertEqual(r["timeout"], 1200.0)
         self.assertEqual(r["answer"], "ANSWER")
         s = r["stats"]
         self.assertNotIn("served", s)

@@ -36,14 +36,12 @@ class ApiVertexTest(unittest.TestCase):
         def send(*a, **kw):
             calls.append(kw)
             return "[POSITIVE]\nA\n[NEGATIVE]\nB"
-        with mock.patch.multiple(self.mod, _send_gemini_native=send, _resolve_api_key=lambda *a, **k: "k",
-                                 _gemini_create_cached_content=mock.Mock(side_effect=AssertionError("no cache"))), \
+        with mock.patch.multiple(self.mod, _send_gemini_native=send, _resolve_api_key=lambda *a, **k: "k"), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.mod.write_prompt_api(provider=V, model_name="gemini-3.8-flash", user_prompt="x", quality="normal",
                                       enable_caching=True)
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0]["vertex"])
-        self.assertIsNone(calls[0]["cached_content_name"])
         self.assertEqual(calls[0]["thinking_level"], "medium")
 
     def test_video_goes_as_frames_on_vertex(self):
@@ -64,7 +62,7 @@ class ApiVertexTest(unittest.TestCase):
                 self.mod._send_gemini_native(
                     base_url="", api_key="AQ.k", model="gemini-3.8-flash",
                     messages=[{"role": "user", "content": "hi"}], sampling={}, output_format="text",
-                    stop_sequences=[], thinking_budget=0, thinking_level="low", cached_content_name=None,
+                    stop_sequences=[], thinking_budget=0, thinking_level="low",
                     timeout=10.0, vertex=True)
         self.assertEqual((seen.get("vertexai"), seen.get("api_key")), (True, "AQ.k"))
         self.assertNotIn("project", seen)
@@ -80,7 +78,7 @@ class ApiVertexTest(unittest.TestCase):
                 self.mod._send_gemini_native(
                     base_url="", api_key="AIza.k", model="gemini-3.8-flash",
                     messages=[{"role": "user", "content": "hi"}], sampling={}, output_format="text",
-                    stop_sequences=[], thinking_budget=0, thinking_level="low", cached_content_name=None,
+                    stop_sequences=[], thinking_budget=0, thinking_level="low",
                     timeout=10.0)
         self.assertIsNone(seen.get("vertexai"))
 

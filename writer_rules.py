@@ -149,6 +149,8 @@ def resolve(options: Thinking, chosen: str | None) -> tuple[str, str]:
         return (ON, "") if want in LEVELS and want != "off" else (options.recommended, "")
     if want not in LEVELS:
         return options.recommended, ""
+    if want == _M and _H in have:  # only low and high exist: Strata itself runs Qwen4's medium as high
+        return _H, _note(have, want, _H)
     lower = [x for x in have if LEVELS.index(x) < LEVELS.index(want)]
     level = lower[-1] if lower else have[0]
     return level, _note(have, want, level)

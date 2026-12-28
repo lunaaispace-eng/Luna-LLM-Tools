@@ -110,7 +110,7 @@ class Gemini4LevelsTest(unittest.TestCase):
                 self.mod._send_gemini_native(
                     base_url="", api_key="AQ.k", model="gemini-4-neon",
                     messages=[{"role": "user", "content": "hi"}], sampling={}, output_format="text",
-                    stop_sequences=[], thinking_budget=0, thinking_level="xhigh", cached_content_name=None,
+                    stop_sequences=[], thinking_budget=0, thinking_level="xhigh",
                     timeout=10.0, vertex=True)
         self.assertEqual(seen["thinking_config"].thinking_level.lower(), "xhigh")
         self.assertIsNone(seen["thinking_config"].thinking_budget)

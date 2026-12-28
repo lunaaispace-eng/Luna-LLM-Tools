@@ -16,13 +16,14 @@ Design principles:
   - Cache-friendly prompt assembly: stable parts (style, canvas) first,
     variable parts (user_prompt) last, so prompt-caching prefix matches.
   - Forced JSON mode at the API level when output_format=json.
-  - Gemini-specific features (thinking_budget, cached_content, safety) routed
-    via extra_body in the OpenAI-compat layer.
+  - What each model gets (thinking level, sampling, cache, reply room, time) is
+    decided in writer_rules.py alone.
 """
 
 from __future__ import annotations
 
 import atexit
+import functools
 import hashlib
 import http.client
 from collections import deque
@@ -36,6 +37,7 @@ import time
 import urllib.request
 import urllib.error
 import urllib.parse
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +64,7 @@ from .output_cleaner import (OutputCleanConfig, clean_model_output, normalize_pr
                              negative_dropped, NEGATIVE_DROPPED_NOTE, NEGATIVE_UNASKED_NOTE, asks_for_negative)
 from .h3_validate import validate_h3, format_log
 from .gemini_video import gemini_video_part
+from . import writer_rules as rules
 from comfy_api.latest import io
 
 
@@ -371,17 +374,14 @@ _QUALITY_EFFORTS = {
 _GEMINI_NO_MINIMAL = {"gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-latest",
                       "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
                       "gemini-pro-latest"}
-# Gemini 4 (Google's thinking page, 2026-12-04): no "minimal" on any of them; Neon and Hydrogen also take
-# "xhigh", Carbon and Argon stop at "high". On Antigravity only Neon has an -xhigh model (`agy models`).
-_GEMINI_XHIGH = ("gemini-4-neon", "gemini-4-hydrogen")
 
 
 def _gemini_no_minimal(name: str) -> bool:
-    return name in _GEMINI_NO_MINIMAL or name.startswith("gemini-4")
+    return name in _GEMINI_NO_MINIMAL or "minimal" not in rules.thinking("Gemini", name).options
 
 
 def _gemini_has_xhigh(name: str) -> bool:
-    return name.startswith(_GEMINI_XHIGH)
+    return "xhigh" in rules.thinking("Gemini", name).options
 
 
 # Google's announced retirements, read 2026-12-04 from the Gemini API deprecations page and the Agent Platform
@@ -457,117 +457,58 @@ def _quality_settings(provider: str, model_name: str, quality: str) -> dict | No
             levels = levels[1:] + (("xhigh",) if _gemini_has_xhigh(name) else levels[-1:])
         return {"gemini_thinking_level": levels[idx]}
     efforts = _QUALITY_EFFORTS.get(provider)
+    if provider == "Grok (xAI)" and name.startswith("grok-4.3"):
+        efforts = ("none", "low", "medium", "medium")  # the one Grok whose thinking can be off
     if provider == "Gemini (Antigravity)" and idx == 3 and name.startswith("gemini-4-neon"):
         return {"reasoning_effort": "xhigh"}
     return {"reasoning_effort": efforts[idx]} if efforts else {}
 
 
-# Per-model rules the senders apply before a request goes out, kept here so the
-# senders and luna_writer_api callers (the Builder copy's LLM Runner) send the
-# same thing. Each returns the value to send, or None to send nothing.
+# Per-model rules the senders apply before a request goes out (writer_rules.py holds the table), also for
+# luna_writer_api callers (the Builder copy's LLM Runner). Each returns the value to send, or None to send nothing.
 def _gemini_is_gen3(model: str) -> bool:
-    """Gemini 3 and 4 and the rolling -latest aliases (Gen-3 now) take thinking_level; 2.5 400s on it."""
-    m = (model or "").lower()
-    return "gemini-3" in m or "gemini-4" in m or (m.startswith("gemini-") and m.endswith("-latest"))
+    """Every Gemini from 3 on takes thinking_level; 2.5 and older 400 on it, and Gemma has no thinking field."""
+    return bool(rules.thinking("Gemini", model).options)
 
 
 def _gemini_thinking_level(model: str, level: str) -> str | None:
-    m = (model or "").lower()
-    if not level or "gemma" in m or "image" in m or "banana" in m or not _gemini_is_gen3(m):
+    if not level or not _gemini_is_gen3(model):
         return None
-    if level == "xhigh" and not _gemini_has_xhigh(m):
-        return "high"  # only Neon and Hydrogen take xhigh
-    return level
+    return rules.resolve(rules.thinking("Gemini", model), level)[0] or level
+
+
+def _effort_for(provider: str, model: str, effort: str | None) -> str | None:
+    """The word a sender puts on the wire for an effort on this model; None sends nothing."""
+    e = (effort or "").lower()
+    if e in ("", "default"):
+        return None
+    level, _ = rules.resolve(rules.thinking(provider, model), "off" if e == "none" else e)
+    return rules.wire(provider, model, level).get("reasoning_effort")
 
 
 def _grok_effort(model: str, effort: str) -> str | None:
-    """reasoning_effort for an xAI model (every level sent live 2026-12-02): low / medium / high / xhigh on 4.6, 4.7
-    and multi-agent; 4.5 takes xhigh as "high"; "none" (thinking off) only on 4.3, "low" is the floor elsewhere; the
-    4.20 reasoning pair 400s on the field. xAI's own default is "high" (4.3: "low")."""
-    m = (model or "").lower()
-    if not effort:
-        return None
-    if effort == "none" and "grok-4.3" not in m:
-        effort = "low"
-    if not any(t in m for t in ("grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7", "multi-agent")):
-        return None
-    if effort == "xhigh" and not any(t in m for t in ("grok-4.6", "grok-4.7", "multi-agent")):
-        effort = "high"
-    return effort
-
-
-# grok-4.6 / 4.7 write the whole prompt in their thinking and re-check it against every rule of a long preset:
-# 7,000-11,000 thinking tokens at "medium" for a 400-token answer, 80-130 s (measured 2026-12-02). This note, at the
-# end of the system prompt, cuts that to about a third and the answer keeps its length. Only at low and medium:
-# high and xhigh ask for the long thinking.
-_GROK_BRIEF_NOTE = ("\n\nThink briefly: settle the scene once, then write the prompt. Do not draft, count words, "
-                    "revise or re-check it in your thinking.")
-
-
-def _grok_brief_note(provider: str, model: str, effort: str) -> str:
-    """The thinking note for this Grok call, "" when it gets none."""
-    if provider not in ("Grok (xAI)", "Grok (SuperGrok)"):
-        return ""
-    e = (effort or "").lower()
-    if provider == "Grok (SuperGrok)" and e == "none":
-        e = "low"  # _cli_effort sends it as low
-    return _GROK_BRIEF_NOTE if _grok_effort(model, e) in ("low", "medium") else ""
-
-
-# Seconds a Grok call gets at least, by effort (grok-4.7 took up to 206 s at medium through the CLI and 215 s at high
-# on the API; None = the model's default, "high"). A higher timeout_seconds still wins.
-_GROK_TIMEOUT_FLOOR = {"low": 180.0, "medium": 300.0, "high": 600.0, "xhigh": 900.0, None: 600.0}
-
-
-def _grok_timeout(timeout: float, effort: str | None) -> float:
-    floor = _GROK_TIMEOUT_FLOOR.get(effort, 0.0)
-    if timeout >= floor:
-        return timeout
-    print(f"[Luna-LLMPromptAPI] Grok reasoning_effort={effort or 'model default'}: "
-          f"timeout raised {timeout:.0f}s -> {floor:.0f}s")
-    return floor
+    return _effort_for("Grok (xAI)", model, effort)
 
 
 def _openai_effort(model: str, effort: str) -> str | None:
-    """reasoning_effort for an OpenAI model: chat models without reasoning (gpt-4o, gpt-4.1) 400 on it; "none"
-    exists only on gpt-5.1 and later 5.x and on gpt-6-sol / gpt-6-luna (gpt-6-astra and gpt-6.1: "Supported values
-    are: 'low', 'medium', 'high', and 'xhigh'", probed 2026-10-04), else "low"."""
-    m = (model or "").lower()
-    if not effort or not m.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
-        return None
-    if effort == "none" and not re.match(r"gpt-(5\.[1-9]|6-(sol|luna))", m):
-        return "low"
-    return effort
-
-
-# Claude models and what they take (claude-api skill, 2026-11): output_config.effort
-# on the 5 family, Opus 4.5-4.8 and Sonnet 4.6, not on Haiku 4.5 or older; "xhigh"
-# arrived with Opus 4.7. Adaptive thinking (with a readable summary) on the 5 family.
-# Server-side refusal fallbacks ("default" routing) on the models the API offers them.
-_ANTHROPIC_EFFORT_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[5-8]|sonnet-4-6)")
-_ANTHROPIC_NO_XHIGH_RE = re.compile(r"^claude-(opus-4-[56]|sonnet-4-6)")
-_ANTHROPIC_ADAPTIVE_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5)")
-_ANTHROPIC_FALLBACK_RE = re.compile(r"^claude-(fable-5-[12]|mythos-5-[12]|opus-5|sonnet-5-5)")
-_ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
-# Thinking tokens count against max_tokens, so the request gets this much room on top of the widget's
-# reply ceiling (by effort; None = the model's default effort). Only produced tokens are billed.
-_ANTHROPIC_THINKING_ROOM = {"low": 8000, "medium": 16000, "high": 32000, "xhigh": 48000, None: 16000}
-_ANTHROPIC_MAX_TOKENS = 128000
+    return _effort_for("OpenAI", model, effort)
 
 
 def _anthropic_effort(model: str, effort: str) -> str | None:
-    """output_config.effort for a Claude model: "none" is "low" (no Claude model turns thinking off by
-    effort), "default" sends nothing, "xhigh" is "high" where the model has no xhigh, None where the model
-    takes no effort at all (Haiku 4.5 and older)."""
-    m = (model or "").lower()
-    e = (effort or "").lower()
-    if not e or e == "default" or not _ANTHROPIC_EFFORT_RE.match(m):
-        return None
-    if e == "none":
-        e = "low"
-    if e == "xhigh" and _ANTHROPIC_NO_XHIGH_RE.match(m):
-        e = "high"
-    return e
+    return _effort_for("Anthropic", model, effort)
+
+
+def _wait(provider: str, timeout: float) -> float:
+    """A request gets at least the time its maker asks for; a caller may give more."""
+    return max(float(timeout or 0), rules.wait_seconds(provider))
+
+
+# Claude models by what else they take (claude-api skill, 2026-12): adaptive thinking with a readable summary on the 5
+# family, server-side refusal fallbacks ("default" routing) on the models the API offers them.
+_ANTHROPIC_EFFORT_RE = re.compile(r"^claude-(fable|mythos|opus-5|sonnet-5|haiku-5|opus-4-[5-8]|sonnet-4-6)")
+_ANTHROPIC_ADAPTIVE_RE = re.compile(r"^claude-(fable|mythos|opus-[5-9]|sonnet-[5-9]|haiku-[5-9])")
+_ANTHROPIC_FALLBACK_RE = re.compile(r"^claude-(fable-5-[12]|mythos-5-[12]|opus-5|sonnet-5-[56])")
+_ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
 # Strata's Qwen4 template takes off / low / high / xhigh and raises on anything else (serve/qwen4_dialect.py, 0.2.29:
@@ -1572,6 +1513,29 @@ def _resolve_base_url(provider: str, custom_url: str = "") -> str:
 # Per-provider request sanitization
 # ---------------------------------------------------------------------------
 
+def _limit_reply(provider: str, p: dict) -> None:
+    """max_tokens -> max_completion_tokens, with room for the thinking, which counts against it."""
+    if "max_tokens" in p:
+        effort = _effort_for(provider, str(p.get("model", "")), p.get("reasoning_effort")) or ""
+        p["max_completion_tokens"] = rules.reply_limit(provider, str(p.get("model", "")),
+                                                       "off" if effort == "none" else effort, p.pop("max_tokens"))
+
+
+_KEEP_FROM = 4000  # characters, about the 1,024 tokens below which OpenAI keeps nothing
+
+
+def _keep_the_preset(p: dict) -> None:
+    """OpenAI from gpt-5.6 on bills 1.25 times the input price for everything it writes to its cache, and left alone it
+    writes the whole request, pictures included. Only the preset is ever used again, so only that is marked."""
+    if rules.cache("OpenAI", str(p.get("model", ""))) != "preset":
+        return
+    p["prompt_cache_options"] = {"mode": "explicit"}
+    p["messages"] = [
+        {**m, "content": [{"type": "text", "text": m["content"], "prompt_cache_breakpoint": {"mode": "explicit"}}]}
+        if m.get("role") == "system" and isinstance(m.get("content"), str) and len(m["content"]) >= _KEEP_FROM else m
+        for m in p.get("messages") or []]
+
+
 def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
     """Strip / rename parameters the provider rejects.
 
@@ -1584,8 +1548,7 @@ def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
         for k in ("top_k", "min_p", "repetition_penalty", "repeat_penalty"):
             p.pop(k, None)
         # Grok uses max_completion_tokens, not max_tokens
-        if "max_tokens" in p:
-            p["max_completion_tokens"] = p.pop("max_tokens")
+        _limit_reply(provider, p)
         # Grok requires seed to fit in a signed 32-bit int (max 2,147,483,647).
         # ComfyUI's randomize widget uses unsigned 32-bit range (up to 2^32-1),
         # so clamp via modulo to stay within Grok's bounds without losing entropy.
@@ -1629,9 +1592,9 @@ def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
         p.pop("stop", None)
         # "'max_tokens' is not supported with this model. Use
         # 'max_completion_tokens' instead."
-        if "max_tokens" in p:
-            p["max_completion_tokens"] = p.pop("max_tokens")
+        _limit_reply(provider, p)
         _m = str(p.get("model", "")).lower()
+        _keep_the_preset(p)
         # GPT-6 (probed 2026-10-04): gpt-6-sol and gpt-6-luna follow the 5.6
         # rules below. gpt-6-astra and gpt-6.1-sol have NO "none" effort —
         # "Supported values are: 'low', 'medium', 'high', and 'xhigh'." —
@@ -1728,68 +1691,6 @@ _GEMINI_SAFETY_BLOCK_NONE = [
 # approach. Gemini now uses the native API path directly via _send_gemini_native.
 
 
-# Cache: hash of stable prefix -> Gemini cached content resource name + expiry
-_GEMINI_CACHE: dict[str, tuple[str, float]] = {}
-
-
-def _gemini_create_cached_content(
-    api_key: str,
-    model: str,
-    system_text: str,
-    stable_user_text: str,
-    ttl_seconds: int = 3600,
-) -> str | None:
-    """Create a Gemini cached content resource. Returns the resource name (cachedContents/...) or None.
-
-    Uses the NATIVE Gemini REST endpoint, not the OpenAI-compat layer.
-    Note: cached content must be >=1024 tokens; we estimate roughly via character count.
-    """
-    if not api_key:
-        return None
-    # Rough char->token estimate: 4 chars/token. Need ~4096 chars to clear 1024 tokens.
-    if (len(system_text) + len(stable_user_text)) < 4096:
-        return None  # Too small to be worth caching
-
-    cache_key = hashlib.sha256(
-        f"{model}|{system_text}|{stable_user_text}".encode("utf-8")
-    ).hexdigest()
-    now = time.time()
-    if cache_key in _GEMINI_CACHE:
-        name, expiry = _GEMINI_CACHE[cache_key]
-        if expiry > now + 60:
-            return name  # reuse, still valid for >1 minute
-
-    # Gemini native cached-content endpoint
-    # Key goes in the x-goog-api-key header below, not the query string.
-    url = "https://generativelanguage.googleapis.com/v1beta/cachedContents"
-    body = {
-        "model": f"models/{model}",
-        "contents": [
-            {"role": "user", "parts": [{"text": stable_user_text}]},
-        ],
-        "systemInstruction": {"parts": [{"text": system_text}]},
-        "ttl": f"{int(ttl_seconds)}s",
-    }
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode("utf-8"), method="POST",
-    )
-    req.add_header("Content-Type", "application/json")
-    req.add_header("x-goog-api-key", api_key)
-    try:
-        with urllib.request.urlopen(req, timeout=10.0) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:
-        print(f"[Luna-LLMPromptAPI] Gemini cache creation failed: {e}")
-        return None
-
-    name = data.get("name")
-    if not isinstance(name, str):
-        return None
-    expiry = now + ttl_seconds - 30  # 30s buffer
-    _GEMINI_CACHE[cache_key] = (name, expiry)
-    return name
-
-
 # ---------------------------------------------------------------------------
 # Native Gemini chat completion
 # ---------------------------------------------------------------------------
@@ -1864,7 +1765,6 @@ def _send_gemini_native(
     stop_sequences: list[str],
     thinking_budget: int,
     thinking_level: str,
-    cached_content_name: str | None,
     timeout: float,
     video=None,
     video_fps: float = 2.0,
@@ -1895,6 +1795,7 @@ def _send_gemini_native(
     if vertex and video is not None:  # _video_route sends frames instead; this is the last guard
         raise RuntimeError("Gemini (Vertex) has no Files API: send the video as sampled_frames.")
 
+    timeout = _wait("Gemini", timeout)
     # Vertex: the SDK's express client, key only (project + key together is refused by the SDK).
     client = genai.Client(api_key=api_key, vertexai=True if vertex else None,
                           http_options=types.HttpOptions(timeout=int(timeout * 1000)))
@@ -1963,8 +1864,7 @@ def _send_gemini_native(
         config_kwargs["top_p"] = float(sampling["top_p"])
     if sampling.get("top_k", 0):
         config_kwargs["top_k"] = int(sampling["top_k"])
-    if "max_tokens" in sampling:
-        config_kwargs["max_output_tokens"] = int(sampling["max_tokens"])
+    # No max_output_tokens: it would count the thinking too, and Google asks to keep its default of 65,536.
     if stop_sequences:
         config_kwargs["stop_sequences"] = list(stop_sequences)
     if output_format == "json":
@@ -1999,7 +1899,7 @@ def _send_gemini_native(
     # 400 on thinkingBudget=0 ("Budget 0 is invalid. This model only works in
     # thinking mode.") and all three accept thinking_level, so route them as Gen-3.
     _is_gen3 = _gemini_is_gen3(model)
-    if _is_gemma:
+    if _is_gemma or thinking_level == "default":  # default: Google's own level applies
         pass
     elif _is_gen3:
         # No true "off" on Gen-3; "low" is the nearest to disabled.
@@ -2033,8 +1933,6 @@ def _send_gemini_native(
             category="HARM_CATEGORY_DANGEROUS_CONTENT", threshold="BLOCK_NONE"
         ),
     ]
-    if cached_content_name:
-        config_kwargs["cached_content"] = cached_content_name
 
     start = time.perf_counter()
     try:
@@ -2116,8 +2014,6 @@ def _send_gemini_native(
 # HTTP chat completion (OpenAI-compatible — LM Studio, Grok, Custom)
 # ---------------------------------------------------------------------------
 
-_HIGH_EFFORT_TIMEOUT = 300.0  # seconds, the least a high / xhigh reasoning call gets
-
 def _send_chat_completion(
     provider: str,
     base_url: str,
@@ -2180,22 +2076,16 @@ def _send_chat_completion(
     # Per-provider sanitization
     payload = _sanitize_payload_for_provider(provider, payload)
 
-    # High reasoning on a long preset outlasts the 120 s default (grok-4.7, 8k-token
-    # prompt: two 120 s timeouts at high, 95 s at medium, 2026-11-16). A floor, so a
-    # higher timeout_seconds still wins.
-    is_grok = provider == "Grok (xAI)"
-    if is_grok and _grok_effort(model, "low") is not None:
-        timeout = _grok_timeout(timeout, payload.get("reasoning_effort"))
-    elif payload.get("reasoning_effort") in ("high", "xhigh") and timeout < _HIGH_EFFORT_TIMEOUT:
-        print(f"[Luna-LLMPromptAPI] reasoning_effort={payload['reasoning_effort']}: "
-              f"timeout raised {timeout:.0f}s -> {_HIGH_EFFORT_TIMEOUT:.0f}s")
-        timeout = _HIGH_EFFORT_TIMEOUT
-
+    timeout = _wait(provider, timeout)
     body = json.dumps(payload).encode("utf-8")
 
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if provider == "Grok (xAI)" and messages and messages[0].get("role") == "system":
+        # xAI keeps prompts by itself; one ID per preset leads its requests to the server that has it.
+        digest = hashlib.sha256(str(messages[0].get("content")).encode("utf-8")).hexdigest()
+        headers["x-grok-conv-id"] = str(uuid.UUID(digest[:32]))
 
     # Retry once on transient failures (429 rate limit, 503 overloaded)
     last_err: Exception | None = None
@@ -2226,12 +2116,8 @@ def _send_chat_completion(
         except urllib.error.URLError as e:
             raise RuntimeError(f"Cannot reach {url}: {e.reason}") from None
         except TimeoutError:
-            # A Grok call that ran out of time would only think the same way again, and bill twice.
-            if attempt == 0 and not is_grok:
-                print(f"[Luna-LLMPromptAPI] Timeout on attempt {attempt+1}, retrying...")
-                last_err = TimeoutError("first attempt timed out")
-                continue
-            raise RuntimeError(f"Timed out after {timeout}s waiting for {url}") from None
+            # Never sent again: the maker may still be writing, and would bill both.
+            raise RuntimeError(f"Timed out after {timeout:.0f}s waiting for {url}") from None
         except (OSError, http.client.HTTPException) as e:
             raise RuntimeError(f"Connection to {url} lost: {e!r}") from None
     else:
@@ -2362,9 +2248,7 @@ def _anthropic_request(model: str, messages: list[dict], max_tokens: int, stop_s
     m = (model or "").lower()
     system, msgs = _anthropic_messages(messages, cache_system=enable_caching)
     effort = _anthropic_effort(m, reasoning_effort)
-    tokens = int(max_tokens)
-    if _ANTHROPIC_ADAPTIVE_RE.match(m):
-        tokens = min(tokens + _ANTHROPIC_THINKING_ROOM.get(effort, 16000), _ANTHROPIC_MAX_TOKENS)
+    tokens = rules.reply_limit("Anthropic", m, effort or "", int(max_tokens))
     req: dict[str, Any] = {"model": model, "max_tokens": tokens, "messages": msgs}
     if system is not None:
         req["system"] = system
@@ -2391,15 +2275,23 @@ def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict
         raise RuntimeError(f"Invalid model: {model!r}. Pick a real model from the dropdown.")
     req = _anthropic_request(model, messages, max_tokens, stop_sequences, reasoning_effort, enable_caching)
     effort = (req.get("output_config") or {}).get("effort")
-    if effort in ("high", "xhigh") and timeout < _HIGH_EFFORT_TIMEOUT:
-        print(f"[Luna-LLMPromptAPI] effort={effort}: timeout raised {timeout:.0f}s -> {_HIGH_EFFORT_TIMEOUT:.0f}s")
-        timeout = _HIGH_EFFORT_TIMEOUT
-    client = _anthropic_client(api_key, base_url, timeout=timeout)  # raises a clear error without the SDK
+    timeout = _wait("Anthropic", timeout)  # between two events of the stream, not for the whole reply
+    # The SDK would also send a request again that ran out of time, and Anthropic would bill both. A busy API is
+    # asked again here.
+    client = _anthropic_client(api_key, base_url, timeout=timeout, max_retries=0)  # a clear error without the SDK
     import anthropic
     start = time.perf_counter()
     try:
-        with client.beta.messages.stream(**req) as stream:
-            msg = stream.get_final_message()
+        for attempt in range(3):
+            try:
+                with client.beta.messages.stream(**req) as stream:
+                    msg = stream.get_final_message()
+                break
+            except anthropic.APIStatusError as e:
+                if attempt == 2 or not (e.status_code == 429 or e.status_code >= 500):
+                    raise
+                print(f"[Luna-LLMPromptAPI] Anthropic is busy ({e.status_code}), asking again...")
+                time.sleep(2.0 * (attempt + 1))
     except anthropic.AuthenticationError:
         raise RuntimeError("Anthropic rejected the API key (401): check ANTHROPIC_API_KEY.") from None
     except anthropic.PermissionDeniedError as e:
@@ -2810,7 +2702,7 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     env.update(_GROK_CLI_ENV)
     effort = _cli_effort(reasoning_effort)  # "none" is "low" here; then the model's own levels (4.5 ends at high)
     effort = _grok_effort(model, effort) or effort
-    timeout = _grok_timeout(timeout, effort)
+    timeout = _wait("Grok (SuperGrok)", timeout)
     with _cli_workdir() as wd:
         agent = Path(wd) / "writer.md"
         # ${{ }} and ${% %} are the CLI's own template marks in an agent file.
@@ -3547,6 +3439,51 @@ def _video_route(provider: str, model_name: str, video, video_input_mode: str) -
     return cfg, native_video
 
 
+def _local_facts(provider: str, model_name: str, server_url: str = "") -> tuple[dict | None, dict | None]:
+    """(Strata's run config, LM Studio's entry) for this model; None on every other route."""
+    proto = (PROVIDERS.get(provider) or {}).get("native_protocol")
+    if proto == "strata":
+        return _strata_profile_cfg(model_name), None
+    if proto == "lmstudio":
+        base = _resolve_base_url(provider, server_url)
+        models = _lmstudio_models(base, _resolve_api_key(provider), wake=True)
+        return None, next((m for m in models if m.get("key") == model_name), None) or {}
+    return None, None
+
+
+def _lm_reasoning(record: dict | None) -> dict | None:
+    return ((record or {}).get("capabilities") or {}).get("reasoning")
+
+
+def _old_choice(provider: str, reasoning_effort: str, gemini_thinking_level: str) -> str:
+    """The level the two old settings ask for, in writer_rules' words; "" = send nothing (effort "default")."""
+    if provider in rules.GOOGLE:
+        return {"none": "low", "": "low"}.get(str(gemini_thinking_level or "").lower(), str(gemini_thinking_level).lower())
+    e = str(reasoning_effort or "").lower()
+    return {"none": "off", "default": ""}.get(e, e)
+
+
+def _failures_in_the_console(write):
+    """One console line for a failed write: a caller such as Luna Director shows only part of the reason, and nothing
+    else keeps it."""
+    @functools.wraps(write)
+    def run(**kwargs):
+        try:
+            return write(**kwargs)
+        except Exception as exc:
+            reason = " ".join(str(exc).split())
+            try:
+                key = _resolve_api_key(kwargs.get("provider", ""))
+            except Exception:
+                key = None
+            if key:
+                reason = reason.replace(key, "[key]")
+            print(f"[Luna-LLMPromptAPI] FAILED | {kwargs.get('provider')} | {kwargs.get('model_name')} | {reason[:300]}")
+            raise
+    return run
+
+
+@_failures_in_the_console
 def write_prompt_api(
     *,
     provider: str,
@@ -3592,6 +3529,7 @@ def write_prompt_api(
     asset_brief: str = "",
     labelled_images: list[tuple[str, str]] | None = None,
     reviewed_system_prompt: str | None = None,
+    thinking: str | None = None,
 ) -> tuple[str, str, str]:
     """The Luna-LLMPromptAPI writer: build the messages, call the provider, clean and split.
 
@@ -3613,7 +3551,9 @@ def write_prompt_api(
     sent right after its label), for the routes in AUDIO_PROTOCOLS only. labelled_images:
     (label, base64 PNG) pairs (the node's `refs` pictures and clip stills), sent after images_b64,
     each right after its label where the route allows text between images, else with the
-    labels listed in attach order.
+    labels listed in attach order. thinking: "recommended" or a level of writer_rules.LEVELS, over
+    quality, reasoning_effort and gemini_thinking_level; None leaves those three in charge.
+    What goes out is in _run_stats()["sent"], in the words the screens show.
     """
     _run_stats().clear()
     _note_run(model=model_name, model_reported=False)
@@ -3633,39 +3573,43 @@ def write_prompt_api(
             "providers or disconnect the audio input.")
     if audio_clips and "gemma" in (model_name or "").lower():
         raise ValueError("Gemma on the Gemini API does not take audio; pick a Gemini model.")
-    level = _quality_settings(provider, model_name, quality)
-    if level is not None:
-        reasoning_effort = level.get("reasoning_effort", reasoning_effort)
-        gemini_thinking_level = level.get("gemini_thinking_level", gemini_thinking_level)
-        print(f"[Luna-LLMPromptAPI] quality={quality} -> "
-              + (", ".join(f"{k}={v}" for k, v in level.items()) or "nothing to set for this model"))
-    _note_run(quality=(quality or "custom").lower(), level=", ".join(level.values()) if level else "")
+    # The level: one answer for the request, the console, the node face and Luna Director.
+    profile, lm_record = _local_facts(provider, model_name, server_url)
+    have = rules.thinking(provider, model_name, profile=profile, reasoning=_lm_reasoning(lm_record))
+    if thinking is not None:
+        level, note = rules.resolve(have, thinking)
+    else:
+        by_quality = _quality_settings(provider, model_name, quality)
+        if by_quality is not None:
+            reasoning_effort = by_quality.get("reasoning_effort", reasoning_effort)
+            gemini_thinking_level = by_quality.get("gemini_thinking_level", gemini_thinking_level)
+        chosen = _old_choice(provider, reasoning_effort, gemini_thinking_level)
+        level, note = rules.resolve(have, chosen) if chosen else ("", "")
+    goes = rules.wire(provider, model_name, level)
+    reasoning_effort = goes.get("reasoning_effort", "default")
+    gemini_thinking_level = goes.get("gemini_thinking_level", "default")
 
-    # Official sampling values for the model family, applied server-side on
-    # every run. The frontend cannot do this job: a JS preset only fires on a
-    # manual dropdown click, so on workflow load the sliders keep stale
-    # values — the same bug the local node was fixed for.
-    if auto_settings:
-        resolved = _auto_sampling(provider, model_name, reasoning_effort, server_url,
-                                  pictures=bool(images_b64) or bool(labelled_images))
-        if resolved:
-            temperature = resolved["temperature"]
-            top_p = resolved["top_p"]
-            top_k = resolved["top_k"]
-            presence_penalty = resolved["presence_penalty"]
-            # min_p / repetition_penalty: only LM Studio and Strata take them
-            # (every cloud provider rejects both), so only their senders read them.
-            min_p = resolved.get("min_p", min_p)
-            repeat_penalty = resolved.get("repetition_penalty", repeat_penalty)
-            print(
-                f"[Luna-LLMPromptAPI] auto_settings -> temp={temperature}, top_p={top_p}, "
-                f"top_k={top_k}, presence_penalty={presence_penalty}"
-            )
-        else:
-            print(
-                f"[Luna-LLMPromptAPI] auto_settings ON but no published preset for "
-                f"'{model_name}' — using the slider values as-is."
-            )
+    # The sampling: a local family's model card, for the mode that runs. A cloud model gets none, its maker's own
+    # applies, unless automatic is off and the maker takes values set by hand.
+    card = _auto_sampling(provider, model_name, reasoning_effort, server_url,
+                          pictures=bool(images_b64) or bool(labelled_images), lmstudio_record=lm_record) if auto_settings else None
+    own = not auto_settings and rules.takes_sampling(provider, model_name)
+    if card:
+        temperature, top_p, top_k = card["temperature"], card["top_p"], card["top_k"]
+        presence_penalty = card["presence_penalty"]
+        # min_p / repetition_penalty: only LM Studio and Strata take them, so only their senders read them.
+        min_p = card.get("min_p", min_p)
+        repeat_penalty = card.get("repetition_penalty", repeat_penalty)
+    sent = rules.sent(provider, model_name, level, reply=int(max_tokens), own_sampling=own, card=bool(card),
+                      profile=profile, reasoning=_lm_reasoning(lm_record))
+    sent["note"] = note and (rules.sent(provider, model_name, thinking, profile=profile)["note"] or note)
+    if not level and have.options:
+        sent["thinking"] = "the maker's own"
+    _note_run(sent=sent, level=sent["thinking"], quality=(quality or "custom").lower())
+    print(f"[Luna-LLMPromptAPI] {provider} | {model_name} | thinking={sent['thinking']}"
+          + (f" ({sent['note']})" if sent["note"] else "") + f" | {sent['summary']}"
+          + (f" | temp={temperature}, top_p={top_p}, top_k={top_k}, presence_penalty={presence_penalty}"
+             if card or own else ""))
 
     base_url = _resolve_base_url(provider, server_url)
     if cfg.get("needs_auth") and (server_url or "").strip():
@@ -3774,8 +3718,8 @@ def write_prompt_api(
                     "If there is no negative prompt, write [POSITIVE] then your prompt and stop."
                 )
 
-    if sys_prompt and reviewed_system_prompt is None:
-        sys_prompt += _grok_brief_note(provider, model_name, reasoning_effort)
+    if sys_prompt:  # also behind a reviewed preset: Luna Director shows the note in its review
+        sys_prompt += rules.brief_note(provider, model_name, level)
 
     # Canvas dims. The node's execute() has already applied its image-dims
     # fallback, so composition stays aspect-ratio-driven.
@@ -3796,8 +3740,7 @@ def write_prompt_api(
     # is <Picture N>, at its true size. Variable: it changes with the pictures.
     if asset_brief and asset_brief.strip():
         variable_parts.append(f"PICTURES:\n{asset_brief.strip()}")
-    # Upstream analysis (stage 1 of a two-stage graph). Variable, not stable:
-    # it changes every run, so it must stay OUT of the Gemini cache prefix.
+    # Upstream analysis (stage 1 of a two-stage graph). Variable, not stable: it changes every run.
     if context and context.strip():
         variable_parts.append(f"REFERENCE CONTEXT:\n{context.strip()}")
     if user_prompt and user_prompt.strip():
@@ -3805,9 +3748,6 @@ def write_prompt_api(
 
     all_parts = stable_parts + variable_parts
     final_user_prompt = "\n\n".join(all_parts) if all_parts else "Describe a scene vividly."
-
-    # Stable text for Gemini caching purposes (system + stable user portion)
-    stable_user_text = "\n\n".join(stable_parts)
 
     # Vision content: base64 PNGs, already encoded by the caller. Empty
     # entries are dropped, as the node always did.
@@ -3829,15 +3769,12 @@ def write_prompt_api(
         messages.append({"role": "user", "content": final_user_prompt})
 
     # Build sampling dict
-    sampling = {
-        "temperature": float(temperature),
-        "top_p": float(top_p),
-        "top_k": int(top_k),
-        "presence_penalty": float(presence_penalty),
-        "frequency_penalty": float(frequency_penalty),
-        "max_tokens": int(max_tokens),
-        "seed": int(seed),
-    }
+    sampling: dict[str, Any] = {"max_tokens": int(max_tokens), "seed": int(seed)}
+    local_sampling: dict[str, Any] = {}
+    if card or own:
+        sampling.update(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k),
+                        presence_penalty=float(presence_penalty), frequency_penalty=float(frequency_penalty))
+        local_sampling = {"min_p": float(min_p), "repeat_penalty": float(repeat_penalty)}
 
     # Parse stop sequences
     stops: list[str] = []
@@ -3860,34 +3797,21 @@ def write_prompt_api(
         raw = _send_anthropic(
             base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
             max_tokens=int(max_tokens), stop_sequences=stops, timeout=float(timeout_seconds),
-            reasoning_effort=reasoning_effort, enable_caching=bool(enable_caching))
+            reasoning_effort=reasoning_effort, enable_caching=rules.cache(provider, model_name) == "preset")
     elif _cli == "lmstudio":
         raw = _send_lmstudio(
             base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
-            sampling={**sampling, "min_p": float(min_p), "repeat_penalty": float(repeat_penalty)},
+            sampling={**sampling, **local_sampling},
             timeout=float(timeout_seconds), reasoning_effort=reasoning_effort,
             context_length=int(context_length), unload_after_run=bool(unload_after_run))
     elif _cli == "strata":
         raw = _send_strata(
             base_url=base_url, model=model_name, messages=messages,
-            sampling={**sampling, "min_p": float(min_p), "repeat_penalty": float(repeat_penalty)},
+            sampling={**sampling, **local_sampling},
             output_format=output_format, stop_sequences=stops, timeout=float(timeout_seconds),
             reasoning_effort=reasoning_effort, unload_after_run=bool(unload_after_run))
     elif cfg.get("native_protocol") == "gemini":
-        # Caching: create or reuse a cached content resource for the stable prefix
-        cache_name: str | None = None
-        if enable_caching and cfg.get("vertex"):
-            print("[Luna-LLMPromptAPI] Gemini (Vertex): no cached content on this route; sending without it.")
-        elif enable_caching and resolved_key and sys_prompt and stable_user_text:
-            cache_name = _gemini_create_cached_content(
-                api_key=resolved_key,
-                model=model_name,
-                system_text=sys_prompt,
-                stable_user_text=stable_user_text,
-            )
-            if cache_name:
-                print(f"[Luna-LLMPromptAPI] Using Gemini cached content: {cache_name}")
-
+        # Google keeps the start of a prompt by itself, on both routes.
         raw = _send_gemini_native(
             base_url=base_url,
             api_key=resolved_key,
@@ -3898,11 +3822,10 @@ def write_prompt_api(
             stop_sequences=stops,
             thinking_budget=gemini_thinking_budget,
             thinking_level=gemini_thinking_level,
-            cached_content_name=cache_name,
             timeout=float(timeout_seconds),
             video=video if native_video else None,
             video_fps=gemini_video_fps,
-            include_thoughts=level is not None,
+            include_thoughts=thinking is not None or (quality or "custom").lower() != "custom",
             audio=audio_clips,
             vertex=bool(cfg.get("vertex")),
         )
