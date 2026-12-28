@@ -257,11 +257,12 @@ class AnthropicProviderTest(unittest.TestCase):
             self.mod.write_prompt_api(provider=A, model_name="claude-opus-5-5", user_prompt="x", audio=audio)
         self.assertFalse(self.mod._api_takes_audio(A, "claude-opus-5-5"))
 
-    def test_the_face_shows_vision_and_credit(self):
+    def test_the_face_shows_vision_effort_and_credit(self):
         with mock.patch.object(self.mod, "_resolve_api_key", return_value="k"):
             info = self.mod._model_info(A, "claude-opus-5-5")
-        self.assertEqual([b[0] for b in info["badges"]], ["vision", "API credit"])
-        self.assertEqual(info["thinking"], {"options": ["low", "medium", "high", "xhigh"], "recommended": "medium"})
+        self.assertEqual([b[0] for b in info["badges"]], ["vision", "effort", "API credit"])
+        self.assertEqual(info["levels"], {"fast": "low", "normal": "medium", "quality": "high", "ultra": "xhigh"})
+        self.assertEqual(info["thinking"]["recommended"], "medium")
         self.assertFalse(info["audio"])
 
 

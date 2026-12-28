@@ -26,8 +26,8 @@ This pack is aimed at image and video generation workflows where an LLM turns a 
 - Native mode exports the logical clip as MP4/H.264, retaining its audio and trim, uploads it through Gemini Files,
   waits for processing, and deletes that temporary upload after generation (including error paths).
 - Higher sampling rates/counts increase token use and cost.
-- `timeout_seconds` also bounds the processing wait and individual SDK HTTP requests, rather than the entire
-  export/upload/generation sequence.
+- The 15 minutes a request may take count for the processing wait and for each SDK request, not for the whole
+  export, upload and generation.
 - The `log` output identifies native video versus silent sampled frames.
 - Image batches remain supported alongside video, in their original image order.
 
@@ -198,7 +198,8 @@ vision_mp
 validate
 ```
 
-- `vision_mp` downscales input images to at most that many megapixels before encoding (default 2.0, about 2000 tokens
+- `vision_mp` downscales input images to at most that many megapixels before encoding (2.0 is the default and the most, 0
+  means 2.0; about 2000 tokens
   per image on Qwen VL; 0 = full size).
 - `validate = h3` checks MiniMax H3 prompt format and reports on `log`.
 
@@ -265,43 +266,58 @@ Like the local node, the API node shows a compact face; every other setting live
   quant, size and whether it is loaded. **↻** asks the provider for its models — for Gemini it also re-checks every
   listed model (about 20 tiny calls, under $0.01) and hides retired ones. Nothing else asks a cloud provider for its
   models: see [When a provider is contacted](#when-a-provider-is-contacted).
-- **Prompt quality**: `Fast`, `Normal`, `Quality`, `Ultra` set the reasoning level the provider gets. Each card
-  shows what it sends for the chosen model; a dimmed card is the same as the one before it.
-
-| Provider | Fast | Normal | Quality | Ultra |
-| --- | --- | --- | --- | --- |
-| Gemini 3 (`thinking_level`) | minimal | low | medium | high |
-| Gemini 3.8 Flash / 3.1 Pro (no `minimal`) | low | medium | high | high |
-| Gemini 4 Neon / Hydrogen | low | medium | high | xhigh |
-| Gemini 4 Carbon / Argon | low | medium | high | high |
-| Grok (xAI) | low | medium | high | xhigh |
-| OpenAI | none | low | medium | high |
-| LM Studio | off | on | on | on (models that offer only off / on) |
-| Strata (Qwen4) | off | low, thinking budget 2,048 | high, 4,096 | xhigh, 8,192 |
-| Claude Max, Codex, SuperGrok | low | medium | high | xhigh |
-| Gemini (Antigravity) | -low model | -medium | -high | -high (-xhigh on Gemini 4 Neon) |
-
-  `custom` uses `reasoning_effort` / `gemini_thinking_level` as set in ⚙. Gemma and Custom servers have no
-  reasoning control. Measured on gemini-3.8-flash with the Krea preset: Fast 6 s, Normal 17 s, Ultra 22 s.
-  **Grok** (xAI and SuperGrok): `low` / `medium` / `high` / `xhigh` on 4.6 and 4.7; 4.5 runs `xhigh` as `high`; `none`
-  (thinking off) exists only on 4.3 over the API; the 4.20 pair takes no level. Left unset, xAI picks `high` (4.3: `low`).
-  At `low` and `medium` the node tells Grok to think briefly: 4.6 and 4.7 otherwise rewrite the prompt many times in
-  their thinking. Measured on grok-4.7 with the MiniMax H3 Image T2I preset, average of 3: API low 13 s, medium 30 s;
-  SuperGrok low 35 s, medium 64 s. `high` is left alone and takes 1 to 4 minutes. grok-4.5 at medium: 16 s on the API.
-  SuperGrok runs the Grok CLI with the preset as its whole instructions: no tools, no skills, no CLAUDE.md.
-  **Antigravity** runs `agy` as a bare writer: a home of its own, so none of your agy plugins, skills, MCP servers or
-  hooks load (the login comes from the Windows keyring); the preset as its agent; no tools, or only `view_file` when
-  images or audio are attached. Measured on gemini-3.8-flash-low with the Krea 2 preset: 5,700 input tokens and 7 s,
-  against 22,900 and 17 s as a full agent. **Codex** runs with the preset as its instructions and without your Codex
-  config: 9,500 input tokens and 8 s on gpt-6-luna at low, against 31,700 and 12 s. Every CLI works in a throwaway
-  folder in the system temp, outside every git repo (ComfyUI's own temp folder is inside ComfyUI's repo, whose
-  AGENTS.md the CLIs would read).
+- **Prompt quality**: `Fast`, `Normal`, `Quality`, `Ultra` are the thinking levels of the chosen model, lowest first. Each
+  card shows what it sends; a dimmed card is the same as the one before it. A new node starts on the level the model's
+  maker recommends. The line below says what is sent; hold the mouse on it for the rest. ⚙ shows every level the model
+  has. See [What each model gets](#what-each-model-gets).
 - **Last run**: time, tokens, the model that actually answered, and **view thinking** when the provider returns
   its reasoning (Gemini, LM Studio).
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
 
-Workflows saved with older versions of the node load with their values in the right settings and run as
-`custom`.
+Workflows saved before 28 December 2026 keep the level they were set to. `Fast`, the old default, becomes the recommended
+level: slower and better.
+
+### What each model gets
+
+You choose the provider, the model and how long it thinks. The node sets everything else from one table
+([`writer_rules.py`](../writer_rules.py)), read from the makers' own pages on 28 December 2026. The face, the console and
+the request use the same answer.
+
+| Provider · model | Thinking levels | Recommended |
+| --- | --- | --- |
+| OpenAI, Codex · gpt-6.3-astra, 6.2-astra, 6.2-sol, 6.1-sol, 6.1-terra | low, medium, high, extra high | medium |
+| OpenAI · gpt-6-sol, 6-luna, the 5.6 family | also off | medium |
+| Claude (API and Max) · Opus 5.5 and 5.6, Sonnet 5.6, Haiku 5.5 | low, medium, high, extra high | medium |
+| Claude (API and Max) · Sonnet 5.5, Fable | low, medium, high, extra high | high |
+| Gemini · Neon, Hydrogen | low, medium, high, extra high | high |
+| Gemini · Helium | also minimal | high |
+| Gemini · Carbon, Argon, 3.8 and 3.7 Flash | low, medium, high | medium |
+| Gemini · 3.6 and 3.5 Flash | minimal, low, medium, high | medium |
+| Gemini · 3.1 Pro | low, medium, high | high |
+| Gemini · Flash-Lite | minimal, low, medium, high | minimal |
+| Grok (API and SuperGrok) · 4.7, 4.6 | low, medium, high, extra high | low |
+| Grok · 4.5 | low, medium, high | low |
+| Grok · 4.3 | off, low, medium | off |
+| Strata · Glimmer | low, medium, high, extra high | the profile's own |
+| Strata · Qwen4 | off, low, high, extra high | the profile's own |
+| LM Studio | the model's own | off, because of the 8k context |
+
+- A level the model does not have becomes the nearest one, and the node says so. Gemma, Claude Haiku 4.5, Grok 4.20 and
+  Custom servers have no control.
+- **Grok** cannot stop thinking, except 4.3. The node sends the lowest level and tells it to write at once. Measured on
+  grok-4.7 with a long preset, average of 3 (2 December 2026): API low 13 s, medium 30 s; SuperGrok low 35 s, medium
+  64 s; high 1 to 4 minutes.
+- **Sampling.** Cloud models get no temperature or top_p: Google ignores them from 3.5 Flash on, OpenAI and Claude refuse
+  them while they think. Local models get their model card's values
+  ([below](#model-card-sampling-auto_settings)). A workflow that had `auto_settings` off keeps its own values where the
+  maker uses them.
+- **Pictures** go out with at most 2 megapixels on every route. Claude refuses a picture above 10 MB.
+- **Cache.** OpenAI keeps the preset for 30 minutes, Claude for 5. Google, xAI and the subscriptions do it by themselves.
+  A preset that is written again within that time costs 5 to 10 % of its price.
+- **Reply room.** Thinking counts against the reply limit, so OpenAI, Claude and Grok get 28,000 tokens on top of
+  `max_tokens`, from high on 60,000. Only what is written is billed. Google keeps its own limit.
+- **Waiting.** A request may take 15 minutes. One that runs out of time is never sent again, because both would be billed.
+- A call that fails leaves one line with the maker's reason in ComfyUI's console.
 
 ### Providers
 
@@ -310,19 +326,20 @@ Workflows saved with older versions of the node load with their values in the ri
 | `Gemini` | Native Gemini REST through `google-genai`. Default provider. | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `GOOGLE_GEMINI_API_KEY`. |
 | `Grok (xAI)` | xAI OpenAI-compatible chat endpoint. | `XAI_API_KEY` or `GROK_API_KEY`. |
 | `OpenAI` | OpenAI Chat Completions, dropdown limited to the GPT-5.6 and GPT-6 families. | `OPENAI_API_KEY`. |
-| `Anthropic` | The Anthropic Messages API (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. Effort comes from `reasoning_effort` / `quality`; the sampling sliders are not sent (current Claude models reject them). | `ANTHROPIC_API_KEY`. |
+| `Anthropic` | The Anthropic Messages API (Claude Opus, Sonnet, Haiku, Fable) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
-| `Strata` | Local Qwen4 through [Strata](https://github.com/Niko1221/Strata): the node starts the chosen profile on the run (`strata serve`, OpenAI-compatible at `http://127.0.0.1:8093/v1`) and stops it after. | None. Needs `STRATA_CMD` and `STRATA_HOME` (below). |
+| `Strata` | Local Qwen4 and Glimmer through [Strata](https://github.com/Niko1221/Strata): the node starts the chosen profile on the run (`strata serve`, OpenAI-compatible at `http://127.0.0.1:8093/v1`) and stops it after. | None. Needs `STRATA_CMD` and `STRATA_HOME` (below). |
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. If ComfyUI's environment holds `ANTHROPIC_API_KEY`, this route starts without it, so the key is never billed here. | The CLI's own login. |
 | `Codex (ChatGPT)` | Your ChatGPT **subscription** through the Codex CLI (`codex exec`), read-only sandbox, as a bare writer: the preset replaces Codex's own instructions, and your Codex config, skills, memories and web search stay out; the OpenAI API key is hidden from it. | The CLI's own login. |
-| `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
+| `Grok (SuperGrok)` | Your SuperGrok **subscription** through the Grok CLI, as a bare writer: the preset is its whole instructions, no tools, no skills, no CLAUDE.md; the API key is hidden from it so it bills the grok.com login. | The CLI's own login. |
 | `Gemini (Antigravity)` | Your Gemini **subscription** through the Antigravity CLI (`agy`), as a bare writer with no tools (only `view_file` for images and audio); the Gemini API key is hidden from it. | The CLI's own login. |
 | `Custom` | User-supplied OpenAI-compatible `server_url`. Use this for OpenRouter, llama.cpp server, vLLM, Ollama-compatible gateways, etc. | Optional, depending on server. |
 
 - The subscription providers run the vendor's own CLI headless (the CLI must be installed and logged in).
-- They use that subscription's quota, take a few seconds of CLI start-up per call, ignore the sampling sliders, and
-  take their reasoning level from the quality card.
-- Images are supported on all of them; Grok downscales them to fit Windows' command-line limit.
+- They use that subscription's quota and take a few seconds of CLI start-up per call. The quality cards work on all of
+  them, and so do images.
+- Each runs as a bare writer in a throwaway folder outside every git repo, without your skills, plugins and rules. Measured
+  with the Krea 2 preset: Antigravity 5,700 input tokens in place of 22,900, Codex 9,500 in place of 31,700.
 
 **Using a subscription (Claude Max, ChatGPT, SuperGrok, Gemini).** Nothing goes into the node: no key, no login field.
 The node runs the vendor's CLI, and the CLI uses the account you signed in with. Once per computer:
@@ -362,7 +379,8 @@ The node runs the vendor's CLI, and the CLI uses the account you signed in with.
 - `min_p` and `repeat_penalty` are sent only to LM Studio and Strata.
 
 ### Model-card sampling (`auto_settings`)
-With `auto_settings` on, both writers send each local model's own model-card values (Hugging Face, read 2026-12-12)
+With `auto_settings` on, both writers send each local model's own model-card values (Hugging Face, read 2026-12-12 and
+2026-12-28)
 for the mode that runs: thinking on or off as the request actually sends it, with or without pictures. A fine-tune's
 own card wins for every value it states; the rest comes from its base model's card. MTP and the Gemma 4 drafter do not
 change these values. The dimmed sliders in ⚙ show the values the chosen level sends.
@@ -378,6 +396,7 @@ change these values. The dimmed sliders in ⚙ show the values the chosen level 
 | Gemma 4 (Google, HauhauCS, llmfan46, Goetia, SuperGemma) | 1.0 / 0.95 / 64 / 0 / 0 / 1.0 | same |
 | Orion 26B-A4B v1.1 (TheDrummer: "low temp like 0.9") | 0.9 / 0.95 / 64 / 0 / 0 / 1.0 | same |
 | Melody1437 26B-A4B v2.0 (ReadyArt) | 0.8 / 0.95 / 64 / min_p 0.03 / 0 / 1.0 | same |
+| Muse Glimmer 1.5 30B (Meta, Unsloth) | 1.0 / 0.95 / 64 / 0 / 0 / 1.0 | it always thinks |
 
 Values: temperature / top_p / top_k / min_p / presence / repetition. Notes:
 - Unbound's card gives temperature ranges (0.6-0.8 at low, 0.6-1.0 at high) and uses 0.7 in every example; 0.7 is sent.
@@ -385,7 +404,8 @@ Values: temperature / top_p / top_k / min_p / presence / repetition. Notes:
   Qwen3.5-9B card says 1.0 with presence 1.5, which is sent.
 - LM Studio applies `presence_penalty` on its native chat API although its docs do not list it (TESTED 2026-12-12); the
   node sends it. Leaving it out runs at 0.
-- A family not in the table keeps the sliders as set.
+- A family not in the table: Luna-LLMPrompt uses its sliders, Luna-LLMPromptAPI sends nothing and the server's own values
+  apply.
 
 **Strata.**
 - Set two values in the environment, or in the `.env` at the ComfyUI root, then restart ComfyUI:
@@ -408,12 +428,10 @@ Values: temperature / top_p / top_k / min_p / presence / repetition. Notes:
   - Prepare the model outside ComfyUI with `strata launch`.
 
 - **Sampling and thinking.**
-  - Strata gets every sampling value, `min_p 0` and repetition `1.0` included, so its own defaults never apply.
-  - `auto_settings` sends Qwen4's model-card values for the mode that runs:
-    - thinking: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence 0, repetition 1.0;
-    - non-thinking: 0.7, 0.80, 20, 0, 1.5, 1.0.
-  - The quality cards send `reasoning_effort` off / low / high / xhigh with a thinking budget of 2,048 / 4,096 / 8,192
-    tokens. The budget is added to `max_tokens`, because Strata counts the thinking in it.
+  - For a family in the table above Strata gets every value, `min_p 0` and repetition `1.0` included, so its own
+    defaults never apply.
+  - Qwen4 has a thinking budget of 2,048 / 4,096 / 8,192 tokens at low / high / extra high, added to `max_tokens`, because
+    Strata counts the thinking in it. Glimmer has no budget and gets 28,000 tokens on top.
 - **Pictures** need a run config with a `vision` section, which names Strata's picture reader and the model's
   `mmproj` file.
 
@@ -464,14 +482,10 @@ API-specific controls (in ⚙, shown per provider) include:
 `server_url` shows only for LM Studio, Strata and Custom. Cloud providers (Gemini, Vertex, Grok, OpenAI, Anthropic) always use their own address, so your key goes only there.
 
 ```text
-quality
-reasoning_effort
-gemini_thinking_level
+thinking
 server_url
 model_filter
-enable_caching
-disable_thinking
-timeout_seconds
+max_tokens
 stop_sequences
 vision_mp
 validate
@@ -488,9 +502,9 @@ min_p, repeat_penalty, context_length, unload_after_run   (LM Studio; Strata: al
   on Gemini, Gemini (Vertex) and Gemini (Antigravity), not with a Gemma model. Every
   provider gets their names, so `@audioN` becomes its tag with any writer.
 
-- `gemini_thinking_level` applies to every Gemini 3 model.
-- `gemini_thinking_budget` only applied to Gemini 2.5, which no longer answers new users; it stays in saved workflows
-  and is not shown.
+- `quality`, `reasoning_effort`, `gemini_thinking_level`, `gemini_thinking_budget`, `enable_caching`, `timeout_seconds` and
+  `disable_thinking` stay in saved workflows, so that no value moves. `thinking` replaced the first three, and the node
+  decides the rest by itself.
 
 ## Luna-GeminiImage
 
@@ -805,6 +819,8 @@ The parser accepts:
 | File | Purpose |
 | --- | --- |
 | `web/llm_prompt_face.js` | GGUF node face: model card, quality buttons, last run, ⓘ / ⚙, idea editor. |
+| `web/llm_prompt_api_legacy.mjs` | The thinking level a workflow saved before 28 December 2026 meant. |
+| `writer_rules.py` | What each model gets: thinking levels, sampling, cache, reply room, waiting time, picture size. |
 | `web/llm_prompt_api_face.js` | API node face: provider buttons, model card, quality cards, last run, ⓘ / ⚙, idea editor; loads old saved API nodes with their values in the right settings. |
 | `web/llm_prompt_panel.mjs` | The ⚙ settings panel of both nodes. |
 | `web/llm_prompt_compat.js` | Loads workflows saved with older GGUF node layouts with their values in the right settings. |

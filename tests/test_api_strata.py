@@ -420,7 +420,8 @@ class StrataFaceTest(StrataBase):
         self.assertTrue(info["status"]["ok"])
         self.assertEqual(info["status"]["text"], "5 profiles")
         self.assertEqual(info["thinking"], {"options": ["off", "low", "high", "xhigh"], "recommended": "high"})
-        self.assertIn(["local", "b"], info["badges"])
+        self.assertEqual(info["levels"], {"fast": "off", "normal": "low", "quality": "high", "ultra": "xhigh"})
+        self.assertIn(["reasoning off / low / high / xhigh", "a"], info["badges"])
 
     def test_status_without_the_cli(self):
         self.mod._STATUS_CACHE.clear()

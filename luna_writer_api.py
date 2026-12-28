@@ -9,7 +9,7 @@ Thin wrappers over the nodes' own functions — no behaviour of their own. The G
 """
 from __future__ import annotations
 
-API_VERSION = 4  # 3: quality_settings(), quality_levels(); 4: unload_gguf()
+API_VERSION = 5  # 3: quality_settings(), quality_levels(); 4: unload_gguf(); 5: thinking_levels() and the next three
 
 
 class WriterBusy(RuntimeError):
@@ -174,6 +174,41 @@ def quality_settings(*, provider: str, model_name: str, quality: str) -> dict | 
     provider name, or "Anthropic" for the Anthropic API.
     Version 3, for the Builder copy's LLM Runner (Luna-Director-Suite plans/2026-11-07-runner-thinking.md)."""
     return _api()._request_quality_settings(provider, model_name, quality)
+
+
+def _facts(provider: str, model_name: str, server_url: str) -> dict:
+    """A local model's own levels: Strata's run config, LM Studio's entry. It starts no server and asks nobody else."""
+    profile, record = _api()._local_facts(provider, model_name, server_url, wake=False)
+    return {"profile": profile, "reasoning": _api()._lm_reasoning(record)}
+
+
+def thinking_levels(*, provider: str, model_name: str, server_url: str = "") -> dict:
+    """The thinking levels this model has and the recommended one: {"options": [...], "recommended": "medium"}. No
+    options: the model has no control. The words are writer_rules.LEVELS; "recommended" is a valid choice too."""
+    have = _api().rules.thinking(provider, model_name, **_facts(provider, model_name, server_url))
+    return {"options": list(have.options), "recommended": have.recommended}
+
+
+def sent_settings(*, provider: str, model_name: str, thinking: str = "recommended", server_url: str = "") -> dict:
+    """What a request gets, as the run records it in `_run_stats()["sent"]`: thinking, note, sampling, reply_limit,
+    wait_seconds, picture_mp, cache, summary. `write_api(thinking=...)` sends exactly this."""
+    api = _api()
+    profile, record = api._local_facts(provider, model_name, server_url, wake=False)
+    card = api._auto_sampling(provider, model_name, "", server_url, lmstudio_record=record)
+    return api.rules.sent(provider, model_name, thinking, card=bool(card), profile=profile,
+                          reasoning=api._lm_reasoning(record))
+
+
+def brief_note(*, provider: str, model_name: str, thinking: str = "recommended") -> str:
+    """The sentence the writer adds at the end of Grok's system prompt at this level, "" for everybody else. A caller
+    that shows the instructions before they are sent shows it with them."""
+    rules = _api().rules
+    return rules.brief_note(provider, model_name, rules.resolve(rules.thinking(provider, model_name), thinking)[0])
+
+
+def legacy_thinking(*, provider: str, model_name: str, saved: dict) -> str:
+    """The `thinking` choice in settings saved before version 5, where the effort was a field of its own."""
+    return _api().rules.legacy_thinking(provider, model_name, saved, by_hand=True)
 
 
 def register() -> None:

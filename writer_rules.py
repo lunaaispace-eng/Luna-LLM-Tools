@@ -132,6 +132,16 @@ def thinking(provider: str, model: str, *, profile: dict | None = None, reasonin
     return found
 
 
+CARDS = ("fast", "normal", "quality", "ultra")
+
+
+def cards(options: Thinking) -> dict[str, str]:
+    """What the four cards on the node's face send: the model's first four levels, lowest first, the last one repeated
+    where it has fewer. The rest (extra high next to off) is in the node's settings panel."""
+    have = options.options
+    return {card: (have[min(i, len(have) - 1)] if have else "") for i, card in enumerate(CARDS)}
+
+
 def _note(options: tuple[str, ...], chosen: str, level: str) -> str:
     if chosen == "off":
         return f"This model always thinks. {NAMES[level]} is the least."
@@ -250,7 +260,6 @@ def brief_note(provider: str, model: str, level: str) -> str:
 
 # What the four quality cards sent until 2026-12-28, for choices saved before the Thinking control. Frozen, and the same
 # in web/llm_prompt_api_legacy.mjs.
-_CARDS = ("fast", "normal", "quality", "ultra")
 _CARD_LEVELS = {"OpenAI": ("off", _L, _M, _H), "LM Studio": ("off", _L, _M, _H), "Strata": ("off", _L, _H, _X)}
 
 
@@ -267,7 +276,7 @@ def _card_level(provider: str, model: str, card: str) -> str:
         return RECOMMENDED
     else:
         levels = _CARD_LEVELS.get(provider, _LMHX)
-    return levels[_CARDS.index(card)]
+    return levels[CARDS.index(card)]
 
 
 def legacy_thinking(provider: str, model: str, saved: dict, *, by_hand: bool = False) -> str:
@@ -284,7 +293,7 @@ def legacy_thinking(provider: str, model: str, saved: dict, *, by_hand: bool = F
         return own
     if quality is None or (by_hand and effort != unset):
         return RECOMMENDED if effort == unset else own
-    if quality not in _CARDS or quality == "fast":  # fast was the default, nobody chose it
+    if quality not in CARDS or quality == "fast":  # fast was the default, nobody chose it
         return RECOMMENDED
     return _card_level(provider, model, quality)
 

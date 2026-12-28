@@ -1259,8 +1259,9 @@ except Exception as _route_exc:  # pragma: no cover — server unavailable at im
 
 
 # ---------------------------------------------------------------------------
-# Node face data: provider status dots, model badges, the Thinking row. One
-# source of truth with the run (writer_rules).
+# Node face data: provider status dots, model badges, the quality cards'
+# labels. One source of truth with the run (writer_rules), so a card never
+# promises a level the run would not send.
 # ---------------------------------------------------------------------------
 
 _STATUS_CACHE: dict[str, tuple[float, dict]] = {}
@@ -1330,25 +1331,31 @@ def _model_info(provider: str, model: str, server_url: str = "", own_sampling: b
                   "reasoning": (caps.get("reasoning") or {}).get("allowed_options") or []}
             if caps.get("vision"):
                 badges.append(["vision", ""])
+            if lm["reasoning"]:
+                badges.append(["reasoning " + " / ".join(lm["reasoning"]), "a"])
     elif proto == "strata":
+        badges.append(["reasoning " + " / ".join(rules.thinking(provider, model, profile=_strata_profile_cfg(model)).options), "a"])
         if _strata_own_alive() and _STRATA["profile"] == model:
             badges.append(["loaded", ""])
         badges.append(["local", "b"])
     elif proto == "gemini":
         if "gemma" in name:
-            badges += [["vision", ""]]
+            badges += [["vision", ""], ["no thinking control", "off"]]
         elif cfg.get("vertex"):  # no Files API on Vertex: video goes as sampled frames
-            badges += [["vision", ""], ["audio", ""]]
+            badges += [["vision", ""], ["audio", ""], ["thinking levels", "a"]]
         else:
-            badges += [["vision", ""], ["video + audio", ""]]
+            badges += [["vision", ""], ["video + audio", ""], ["thinking levels", "a"]]
     elif proto == "agy_cli":
         badges += [["vision", ""], ["audio", ""], ["subscription", "b"]]
     elif proto.endswith("_cli"):
         badges += [["vision", ""], ["subscription", "b"]]
     elif provider in ("Grok (xAI)", "OpenAI"):
-        badges.append(["vision", ""])
+        badges += [["vision", ""], ["reasoning effort", "a"]]
     elif proto == "anthropic":
-        badges += [["vision", ""], ["API credit", "b"]]
+        badges.append(["vision", ""])
+        if rules.thinking(provider, model).options:
+            badges.append(["effort", "a"])
+        badges.append(["API credit", "b"])
 
     profile = _strata_profile_cfg(model) if proto == "strata" else None
     reasoning = _lm_reasoning(m) if proto == "lmstudio" else None
@@ -1372,6 +1379,7 @@ def _model_info(provider: str, model: str, server_url: str = "", own_sampling: b
             "providers": {p: _provider_status(p, server_url if p == provider else "")["ok"] for p in PROVIDERS},
             "badges": badges, "lmstudio": lm, **({"sampling": sampling} if sampling else {}),
             "thinking": {"options": list(have.options), "recommended": have.recommended}, "sent": sent,
+            "levels": rules.cards(have),
             "takes_sampling": rules.takes_sampling(provider, model),
             "audio": proto in AUDIO_PROTOCOLS and "gemma" not in name,
             "hidden_count": len(hidden)}
@@ -3412,14 +3420,16 @@ def _video_route(provider: str, model_name: str, video, video_input_mode: str) -
     return cfg, native_video
 
 
-def _local_facts(provider: str, model_name: str, server_url: str = "") -> tuple[dict | None, dict | None]:
-    """(Strata's run config, LM Studio's entry) for this model; None on every other route."""
+def _local_facts(provider: str, model_name: str, server_url: str = "",
+                 wake: bool = True) -> tuple[dict | None, dict | None]:
+    """(Strata's run config, LM Studio's entry) for this model; None on every other route. wake: a run starts a stopped
+    LM Studio, a question does not."""
     proto = (PROVIDERS.get(provider) or {}).get("native_protocol")
     if proto == "strata":
         return _strata_profile_cfg(model_name), None
     if proto == "lmstudio":
         base = _resolve_base_url(provider, server_url)
-        models = _lmstudio_models(base, _resolve_api_key(provider), wake=True)
+        models = _lmstudio_models(base, _resolve_api_key(provider), wake=wake)
         return None, next((m for m in models if m.get("key") == model_name), None) or {}
     return None, None
 
@@ -4034,8 +4044,8 @@ class LLMPromptAPINode(io.ComfyNode):
                 # web/llm_prompt_api_legacy.mjs, for an API-format prompt in execute().
                 io.Combo.Input("thinking", options=[rules.RECOMMENDED, "off", rules.ON, *rules.LEVELS[1:]],
                                default=rules.RECOMMENDED, optional=True,
-                               tooltip="How long the model thinks before it writes. recommended = the level its maker "
-                                       "recommends. The node shows the levels the chosen model has; one it does not have "
+                               tooltip="How long the model thinks before it writes: the quality cards set it. recommended = the "
+                                       "level the model's maker recommends. A level the model does not have "
                                        "becomes the nearest, and the node says so. More thinking takes longer and costs "
                                        "more. Everything else is set for the model by itself."),
             ],

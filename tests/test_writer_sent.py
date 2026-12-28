@@ -301,8 +301,8 @@ class FaceTests(Base):
         self.assertEqual(info["thinking"], {"options": ["low", "medium", "high"], "recommended": "low"})
         self.assertIn("not on this model", info["sent"]["xhigh"]["note"])
         self.assertEqual(self.info("Claude (Max)", "claude-haiku-4-5")["thinking"], {"options": [], "recommended": ""})
-        for gone in ("levels", "sampling"):
-            self.assertNotIn(gone, info)
+        self.assertEqual(info["levels"], {"fast": "low", "normal": "medium", "quality": "high", "ultra": "high"})
+        self.assertNotIn("sampling", info)
 
     def test_own_sampling_shows_where_the_maker_takes_it(self):
         info = self.info("Grok (xAI)", "grok-4.7", own=True)

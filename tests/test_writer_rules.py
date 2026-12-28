@@ -153,6 +153,22 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(w("Gemini", "gemini-flash-latest", ""), {})
 
 
+class CardTests(unittest.TestCase):
+    """The four cards on the node (Fast, Normal, Quality, Ultra): the model's levels, lowest first."""
+
+    def test_the_four_cards(self):
+        r = _comfy.load("writer_rules")
+        for provider, model, want in (("OpenAI", "gpt-6.3-astra", [L, M, H, X]), ("OpenAI", "gpt-6-luna", [OFF, L, M, H]),
+                                      ("Gemini", "gemini-4-carbon", [L, M, H, H]), ("Gemini", "gemini-helium", [MIN, L, M, H]),
+                                      ("Grok (xAI)", "grok-4.3", [OFF, L, M, M]), ("Grok (xAI)", "grok-4.7", [L, M, H, X]),
+                                      ("Gemini (Antigravity)", "gemini-3.1-pro", [L, H, H, H]),
+                                      ("Claude (Max)", "claude-haiku-4-5", ["", "", "", ""])):
+            with self.subTest(model=model):
+                self.assertEqual(r.cards(r.thinking(provider, model)), dict(zip(("fast", "normal", "quality", "ultra"), want)))
+        lm = r.thinking("LM Studio", "q", reasoning={"allowed_options": ["off", "on"]})
+        self.assertEqual(list(r.cards(lm).values()), [OFF, "on", "on", "on"])
+
+
 class RequestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

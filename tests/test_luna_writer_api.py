@@ -45,7 +45,29 @@ class WriterApiTest(unittest.TestCase):
         return out, seen
 
     def test_version(self):
-        self.assertEqual(self.api.API_VERSION, 4)
+        self.assertEqual(self.api.API_VERSION, 5)
+
+    def test_the_rules_are_the_writers_own(self):
+        """Version 5, for Luna Director: which levels a model has, what a request gets, what an old choice means."""
+        rules = self.api_node.rules
+        ask = dict(provider="Grok (xAI)", model_name="grok-4.5")
+        self.assertEqual(self.api.thinking_levels(**ask), {"options": ["low", "medium", "high"], "recommended": "low"})
+        self.assertEqual(self.api.sent_settings(**ask), rules.sent("Grok (xAI)", "grok-4.5", "recommended"))
+        self.assertIn("not on this model", self.api.sent_settings(**ask, thinking="xhigh")["note"])
+        self.assertEqual(self.api.brief_note(**ask, thinking="recommended"), rules.brief_note("Grok (xAI)", "grok-4.5", "low"))
+        self.assertEqual(self.api.brief_note(**ask, thinking="high"), "")
+        saved = {"quality": "fast", "reasoning_effort": "high", "vision_mp": 0}
+        self.assertEqual(self.api.legacy_thinking(provider="OpenAI", model_name="gpt-6.3-astra", saved=saved), "high")
+
+    def test_the_rules_know_local_profiles(self):
+        with mock.patch.object(self.api_node, "_strata_profile_cfg", return_value={"family": "glimmer", "reasoning_effort": "high"}):
+            self.assertEqual(self.api.thinking_levels(provider="Strata", model_name="g")["recommended"], "high")
+            self.assertEqual(self.api.sent_settings(provider="Strata", model_name="glimmer-x")["sampling"], "the model card's")
+        record = [{"key": "q", "architecture": "qwen35", "capabilities": {"reasoning": {"allowed_options": ["off", "on"]}}}]
+        with mock.patch.object(self.api_node, "_lmstudio_models", return_value=record) as asked:
+            self.assertEqual(self.api.thinking_levels(provider="LM Studio", model_name="q"),
+                             {"options": ["off", "on"], "recommended": "off"})
+            self.assertFalse(asked.call_args.kwargs.get("wake"), "asking for the levels starts no server")
 
     def test_unload_gguf_clears_runner(self):
         runner = self.node._RUNNER

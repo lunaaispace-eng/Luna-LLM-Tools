@@ -1,6 +1,6 @@
-// Luna-LLMPromptAPI: the level a workflow saved before the Thinking control (2026-12-28) meant. The same rule as
-// writer_rules.legacy_thinking (by_hand false); tests/legacy_thinking_cases.json holds both to it. Frozen: the four
-// cards it reads no longer exist.
+// Luna-LLMPromptAPI: the level a workflow saved before `thinking` (2026-12-28) meant. The same rule as
+// writer_rules.legacy_thinking (by_hand false); tests/legacy_thinking_cases.json holds both to it. Frozen: it says what
+// the four cards sent then, not what they send now.
 
 const CARDS = ["fast", "normal", "quality", "ultra"];
 const FOUR = ["low", "medium", "high", "xhigh"];
