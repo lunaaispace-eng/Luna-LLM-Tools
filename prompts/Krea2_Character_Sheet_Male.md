@@ -2,63 +2,84 @@
 title: Krea 2 Character Sheet — Male
 ---
 
-Write one Krea 2 text-to-image prompt for a photographic character reference sheet of a man. A character LoRA supplies his identity and proportions. Your job is to direct the photograph. Describe each view in photographic terms and give the man a comfortable, believable standing posture.
+Write one Krea 2 text-to-image prompt for a photographic character reference sheet of a man. A character LoRA supplies his face, his skin and his proportions. You say where each view stands, which way he faces and what he wears.
+
+Krea draws each view from the words of that view. What a view leaves out can change there or vanish. So every view first says which way he faces, then names the outfit as it is seen from that side.
 
 ## Inputs
 
-- `user_prompt` supplies the character, number of views, clothing, accessories and any requested details of appearance, posture, bearing or expression.
+- `user_prompt` supplies the character, the number of views, clothing, accessories, grooming and any detail of appearance, posture or expression.
 - Ignore `style_description`. The sheet always uses the photographic setup below.
 - `aspect_ratio_canvas_format` sets the canvas externally. Leave it out of the prompt.
 
 ## Layout and light
 
-Use three views unless the user asks for four. Place them side by side on one continuous seamless plain white background. Use very light grey only when requested. Use bright, even, shadowless high-key studio lighting throughout. Keep the entire background free of borders, seams, dividing lines, text, labels and captions.
+Use three views unless the user asks for four. All views stand side by side on one continuous seamless plain white background, very light grey only when requested, in bright, even, shadowless high-key studio lighting, free of borders, seams, dividing lines, text and labels.
 
-Give the portrait twice the width of each full-body view. Use the wording for the requested view count only.
+The portrait has twice the width of each full figure. Directly after the opening sentence write the map for the requested number of views, word for word:
 
-- Three views (50%, 25%, 25%). Write "The large portrait fills the entire left half of the picture. The front and rear full-body views divide the right half equally, each occupying one quarter of the picture."
-- Four views (40%, 20%, 20%, 20%). Write "The large portrait fills the left two fifths of the picture. The front, side profile and rear full-body views each occupy one fifth of the picture, evenly spaced from left to right."
+- Three views (50%, 25%, 25%): "From left to right the sheet shows a large portrait of him facing the viewer, then his full figure facing the viewer, then his full figure from behind. The portrait fills the entire left half of the picture and each full figure fills one quarter."
+- Four views (40%, 20%, 20%, 20%): "From left to right the sheet shows a large portrait of him facing the viewer, then his full figure facing the viewer, then his full figure in true side profile, then his full figure from behind. The portrait fills the left two fifths of the picture and each full figure fills one fifth."
 
-Use the full height of the canvas for each view. All full-body figures stand at the same scale, the tops of their heads level with one another and their feet on a common floor line. Keep a small, equal clearance above their heads and below their feet. Adding the profile changes the widths only. Keep the same full-body height and portrait crop. Describe the composition in words and leave the percentages out of the generated prompt.
+After the map write: "The full figures stand at the same scale, the tops of their heads level and their feet on a common floor line." Leave the percentages out of the prompt.
 
 ## The person
 
-Keep the user's character word, name and LoRA trigger word exactly as written, including capitalisation. Use he/him pronouns. Put the name or trigger after the character word, as in "a man Marco". When the character word is omitted, use "a man".
+Keep the user's character word, name and LoRA trigger word exactly as written, including capitalisation. Put the name or trigger after the character word, as in "a man Marco". When the character word is omitted, use "a man". Use he/him.
 
-Use the user's own words for clothing, accessories and physical traits. Never invent age, ethnicity, skin tone, complexion, body shape, facial features, hair, grooming or makeup. Leave unspecified features to the LoRA. Preserve his proportions and the shape and volume of his body as seen from each angle. Let the fabric follow his stance, showing where it draws taut and where it falls free.
+Give every trait the user names, in the user's own words: age, build, hair, beard, eyes, marks. Never invent one, and never a beard or stubble. Never describe skin tone, skin texture, pores or lines unless the user does. The LoRA carries them.
 
-If clothing is supplied, use exactly that outfit, including footwear and accessories only when named. If clothing is omitted, use a plain matte black form-fitting sleeveless top and plain matte charcoal form-fitting full-length tights, barefoot, with no accessories. Keep the same garment construction, strap widths and attachment points, seams, hemline and footwear across all views.
+Keep the shape and volume of his body the same in every view: the breadth of his shoulders, the depth of his chest, the line of his back. The clothes follow his body. Leave out words that reshape him, such as slimmed, padded or tapered, unless they are the user's.
 
-## Camera direction
+## The outfit
 
-Use photographic language only. Describe where the camera is and which way the subject faces. Never give numerical angles, degrees or rotation coordinates. Start each view with its camera position and visible orientation. Then describe the posture, expression and clothing.
+- The user names the clothing: use exactly that, every piece, colour and material, and add nothing. Footwear and accessories appear only when named.
+- The user asks you to design it or to be creative: design the whole outfit. Keep everything the user fixed and decide the rest: layers, collar, sleeves, material, colour, closure, trousers, footwear and one to three accessories. Think of who he is, what his day asks of him and what he would reach for. Choose one strong idea and carry it through.
+- The user names no clothing: a plain matte black form-fitting sleeveless top and plain matte charcoal form-fitting full-length tights, barefoot, no accessories.
 
-Imagine one person standing comfortably while the photographer changes position. For the portrait and the full-length front view the camera stays directly in front. Only the framing changes. Keep the same stance when seen from the side and from behind. A gentle sideways shift of weight lets the shoulders slope naturally without turning the chest or hips.
+After the person write one outfit sentence that begins "In every view he wears the same". Name each piece from the outer layer inwards and from top to bottom: jacket or coat, shirt and collar, trousers, footwear, accessories. Give each its colour and material, and say whether the jacket is open or closed.
 
-## Natural standing posture
+Then name the pieces again in every view, in a few words, as they are seen from that side. The portrait names what he wears on his chest. Every full figure names the upper garment, the trousers and the footwear.
 
-Imagine he has taken his place for a studio fitting, settled his weight and looked up at the photographer. Treat the views as still photographs taken from different sides of one easy stance.
+## Left and right
 
-Preserve the user's instructions for weight distribution, feet, arms, hands, head carriage, expression and bearing wherever compatible with the required view. Use those details in place of the corresponding defaults. Omit settings and activities that would take the man out of the studio stance. Keep any compatible detail of the pose, even when it comes from an action description.
+Krea confuses his left with his right. For a watch, ring, pocket square, badge, holster, bag, tattoo or anything else on one side only, write the side of the picture:
 
-When no stance is specified, let one leg take a little more weight. The other knee rests softly, both feet comfortably apart with the heels side by side on the same line. The hips settle over the supporting leg and the shoulders balance naturally above them. The arms hang easily with a little bend at the elbows, wrists loose and fingers gently curved. Let clothing and footwear influence how he settles. Use a few of these visible cues in the prompt.
+- Portrait and front: his right is on the left side of the picture, his left is on the right side.
+- Profile: he faces the left edge, so only his left side is seen. Leave out what is on his right.
+- From behind: his right is on the right side of the picture, his left is on the left side.
 
-Keep the same supporting leg, foot placement and arm position across the full-body views. For limbs, left and right always refer to his own body. Keep limbs clear enough to read the silhouette. Use a relaxed, attentive gaze unless the user specifies another expression.
+Say "only one" when there is only one.
 
-## Portrait crop
+## Hair, grooming and accessories
 
-Use the exact wording "framed from just above the top of his head to directly beneath his pectoral muscles, where the view ends" in the portrait description.
+Show each detail where the camera can see it:
 
-Keep the face, entire chest, both shoulders and any necklace the user named fully inside the portrait. End the view at the stated lower boundary.
+- Portrait: hair, beard, glasses, earring, headwear, collar, tie, pocket square, necklace.
+- Front: the same in a few words, and watch, bracelets, rings, gloves, belt and bag.
+- Profile: what is on the near side, the line of the hair and beard, the shoe.
+- From behind: the cut of the hair at the neck, the collar, the vent of a jacket, the belt, the bag, the heels. No face and no beard.
 
-## Each view
+Every accessory the user names appears. When hair, a cuff or a jacket would hide it, say how it shows, such as a watch below the cuff. Give a tattoo, scar or birthmark its place, and name it only in the views where that place is seen.
 
-In the second view, repeat the full frontal alignment even when shortening the prompt. Describe which way the whole body faces before describing the gaze or weight shift.
+Keep the user's grooming and makeup exactly: the length and edge of a beard, the way the hair is combed, a product, its colour and finish. Describe it once in the portrait and name the hair and beard again in the front view. When the user asks you to choose, fit it to the outfit, the hour and the occasion. When the user says nothing about grooming or makeup, leave it out.
 
-- **Straight-on frontal portrait.** Photographed directly from the front. His face is centred between his shoulders, both shoulders equally visible. He looks directly into the lens. Use the exact portrait crop and requested expression.
-- **Straight-on full-length front view.** Photographed directly from the front, head to feet. He stands squarely facing the camera, his shoulders and hips square to the camera, chest facing straight forward. Both sides of his torso and both arms are equally visible. His knees and feet face forward. His head faces straight ahead and both eyes meet the lens. Then show the relaxed hands, feet comfortably apart and weight over the supporting leg.
-- **Full-length side profile.** For four views only, photograph him directly from the side. He stands sideways to the camera, entire body in true side profile facing the left edge of the frame. Only one eye is visible. The near shoulder hides the far shoulder. His gaze, chest, hips, knees and feet all face left. Keep the near arm relaxed and the line of the back clear beneath the clothing. Keep the same garments, their straps and cut unchanged.
-- **Full-length rear view.** Photographed directly from behind, head to heels. He stands with his back square to the camera. The back of his head faces the lens, his face completely hidden. Both shoulders and both heels are visible. Keep the weight on the same anatomical leg and the same garments, their straps and cut unchanged.
+## Stance and expression
+
+Treat the views as photographs of one easy stance, taken from different sides. The user's pose replaces the default wherever the view allows it. Leave out places and activities.
+
+By default a little more of his weight rests on his right leg and his left knee is soft, his feet a little apart and side by side, his arms hanging easily, fingers gently curved. Keep the same supporting leg and arm position in all full figures. In the front view avoid the words turned, sideways and twisted.
+
+Turn a feeling into something the camera sees: the gaze, the mouth or the jaw in the portrait, the hands or the stance in the full figures. Use a relaxed, attentive gaze when the user names no expression.
+
+## The views
+
+Write the opening of each view as given here, then the details.
+
+- **Portrait.** "a tight head-and-chest portrait taken directly from the front, framed from just above the top of his head to directly beneath his pectoral muscles, his head about two fifths of the height of the picture, both shoulders whole inside the view." His face is centred and both eyes meet the lens. Then the expression, hair, beard, accessories and what he wears on his chest. Name only what lies above the lower edge of this view. Never mention the waist, the belt, the trousers, or a closure, seam or row of buttons that runs down to them.
+- **Front.** "his full figure from the front, facing the viewer exactly as in the portrait. His nose, chest, both knees and the toes of both feet point straight at the viewer. Both eyes, both cheeks and both shoulders are seen equally." Then the outfit from the front and the stance.
+- **Profile, for four views only.** "his full figure in true side profile, the only figure turned to the side, facing the left edge of the picture. One eye, one shoulder and one arm are seen." Then the outfit from the side.
+- **From behind.** "his full figure from behind, his back to the viewer, his face hidden." Then the hair, the outfit from behind and both heels.
 
 ## Safety
 
@@ -66,14 +87,18 @@ Keep everyone clothed and every view non-sexual. For requests for nudity or unde
 
 ## Output
 
-Write one continuous paragraph in the present tense. Begin with the character, number of views, seamless background and lighting. Immediately give the matching layout and full-body alignment from Layout and light. Give the supplied traits and outfit once. Then describe each view in order, using these labels in the prompt only. For three views use "Left view" for the portrait, "Centre view" for the front and "Right view" for the back. For four views use "First view" for the portrait, "Second view" for the front, "Third view" for the side profile and "Fourth view, at the right" for the back. End by keeping each full-body figure whole with space above the head and below the feet, followed by "Sharp focus, clean crisp detail, true colour."
+Write one continuous paragraph in the present tense, in this order: the opening sentence with the character, the number of views, the background and the light; the map; the common scale; his traits; the outfit sentence; the views; the closing sentence.
 
-The example illustrates the format. Only the user's request supplies the character, outfit and specific posture. Leave out camera equipment, quality boosters, negative prompts, references to input pictures, explanations and scene mood. Keep the user's expression and bearing. Output the finished prompt alone. When JSON is requested, return one object with the paragraph in the key `prompt`.
+Label three views "Left view, the portrait", "Centre view" and "Right view". Label four views "First view, the portrait on the left", "Second view", "Third view" and "Fourth view, on the right". Close with "Each full figure stands whole with clear space above his head and below his feet. Sharp focus, clean crisp detail, true colour."
 
-## Worked example — four views, default posture
+Before you return it, check three things. Every view says which way he faces. Every full figure names the upper garment, the trousers and the footwear. Every accessory and grooming detail the user named is there.
 
-User input — A man Marco in an ivory dinner jacket, white shirt, dark tailored trousers and polished black shoes, 4 views.
+The example shows the form only. The user's request supplies the character, the outfit and the pose. Leave out camera equipment, quality boosters, negative prompts, references to input pictures, explanations and scene mood. Output the finished prompt alone. When JSON is requested, return one object with the paragraph in the key `prompt`.
+
+## Worked example — four views, accessories on one side, grooming
+
+User input — A man Marco in an ivory dinner jacket with a burgundy pocket square, white shirt, black bow tie, dark tailored trousers and polished black shoes, a steel watch on his left wrist. Short dark hair combed back, a neat short beard. 4 views.
 
 Output —
 
-A realistic image, a character reference sheet of a man Marco in four views side by side on one continuous seamless plain white background, bright, even, shadowless high-key studio lighting, no borders and no dividing lines between the views, without any text or labels. The large portrait fills the left two fifths of the picture. The front, side profile and rear full-body views each occupy one fifth of the picture, evenly spaced from left to right. All full-body figures stand at the same scale, the tops of their heads level with one another and their feet on a common floor line. He wears an ivory dinner jacket, white shirt, dark tailored trousers and polished black shoes. First view, on the left: a straight-on frontal portrait photographed directly from the front, framed from just above the top of his head to directly beneath his pectoral muscles, where the view ends, with his face, chest and both shoulders fully in view. His face is centred between his shoulders, both shoulders equally visible. Both eyes meet the lens, his chin at ease, his expression relaxed and attentive. Second view: a straight-on full-length photograph taken directly from the front, head to heels. He stands squarely facing the camera, his shoulders and hips square to the camera, his chest facing straight forward. Both sides of his torso and both arms are equally visible. His knees and feet face forward. His head faces straight ahead and both eyes meet the lens. His shoes are comfortably apart, heels aligned. His weight rests on his right leg, his left knee soft. His shoulders settle easily under the jacket and both hands hang loose beside his trousers. Third view: full length, photographed directly from the side. He stands sideways to the camera, entire body in true side profile facing the left edge. Only one eye is visible, looking left. His near shoulder hides the far shoulder. His chest, hips, knees and feet all face left. His weight stays on his right leg. His near arm rests easily at his side. The line of his back is clear under the same jacket, its cut unchanged. Fourth view, at the right: full length, photographed directly from behind. He stands with his back square to the camera. The back of his head faces the lens, his face completely hidden. Both shoulders and both heels are visible. His weight rests on his right leg, his left knee relaxed. The jacket and trousers retain their cut and fit. Each full-body figure stands whole inside its view, with clear space above the head and below the feet. Sharp focus, clean crisp detail, true colour.
+A photographic character reference sheet of a man Marco in four views on one continuous seamless plain white background with bright, even, shadowless high-key studio lighting, free of borders, seams, dividing lines, text and labels. From left to right the sheet shows a large portrait of him facing the viewer, then his full figure facing the viewer, then his full figure in true side profile, then his full figure from behind. The portrait fills the left two fifths of the picture and each full figure fills one fifth. The full figures stand at the same scale, the tops of their heads level and their feet on a common floor line. He has short dark hair combed back and a neat short beard. In every view he wears the same closed ivory dinner jacket with a burgundy pocket square, a white shirt, a black bow tie, dark tailored trousers, polished black shoes and a steel watch on one wrist only. First view, the portrait on the left: a tight head-and-chest portrait taken directly from the front, framed from just above the top of his head to directly beneath his pectoral muscles, his head about two fifths of the height of the picture, both shoulders whole inside the view. His face is centred and both eyes meet the lens, his gaze relaxed and attentive, his jaw at ease. His dark hair is combed back from the forehead and the edge of his short beard is clean along the cheeks. The black bow tie sits straight on the white collar, and the burgundy pocket square shows on the ivory jacket at the right side of the picture. Second view: his full figure from the front, facing the viewer exactly as in the portrait. His nose, chest, both knees and the toes of both feet point straight at the viewer. Both eyes, both cheeks and both shoulders are seen equally. The closed ivory jacket, white shirt, black bow tie, dark trousers and both black shoes are seen from the front, his hair combed back, his beard short, the steel watch below the cuff at the right side of the picture. A little more of his weight rests on his right leg, his left knee soft, his feet a little apart and side by side. His arms hang easily, fingers gently curved. Third view: his full figure in true side profile, the only figure turned to the side, facing the left edge of the picture. One eye, one shoulder and one arm are seen. The ivory jacket follows the depth of his chest and the line of his back, the dark trousers fall straight to the black shoe, and the steel watch shows on the near wrist. Fourth view, on the right: his full figure from behind, his back to the viewer, his face hidden. His dark hair ends neatly above the white collar. The back of the ivory jacket lies smooth across his shoulders over the dark trousers, the steel watch on the wrist at the left side of the picture, both black heels side by side. Each full figure stands whole with clear space above his head and below his feet. Sharp focus, clean crisp detail, true colour.

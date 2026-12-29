@@ -28,74 +28,6 @@ class CharacterSheetVariantsTest(unittest.TestCase):
                 self.assertEqual(self.local[title], self.api[title])
                 self.assertFalse(self.local[title].startswith("---"))
 
-    def test_separate_portrait_rules_and_examples(self):
-        for title, crop, other in (
-            (MALE, "directly beneath his pectoral muscles", r"(?i)\b(woman|female|she|her|breasts?|lisavx)\b"),
-        ):
-            with self.subTest(title=title):
-                text = self.local[title]
-                rules, example = text.split("## Worked example")
-                self.assertIn(crop, rules.split("## Portrait crop")[1])
-                self.assertIn(crop, example.split("Output —")[1])
-                self.assertNotRegex(text, other)
-                self.assertNotIn("lower edge of their chest", text)
-
-    def test_each_preset_supports_both_layouts_and_natural_stance(self):
-        for title in (MALE,):
-            with self.subTest(title=title):
-                rules = self.local[title].split("## Worked example")[0]
-                for phrase in ("For three views", "For four views", "twice the width",
-                               "common floor line", "true side profile facing the left edge",
-                               "same supporting leg", "fingers gently curved", "Never invent",
-                               "shape and volume", "## Safety"):
-                    self.assertIn(phrase, rules)
-
-    def test_widths_follow_the_view_count(self):
-        for title in (MALE,):
-            with self.subTest(title=title):
-                rules, example = self.local[title].split("## Worked example")
-                layout = rules.split("## Layout and light")[1].split("## The person")[0]
-                three, four = layout.split("- Four views")
-                self.assertIn("50%, 25%, 25%", three)
-                self.assertIn("entire left half", three)
-                self.assertIn("one quarter", three)
-                self.assertIn("40%, 20%, 20%, 20%", four)
-                self.assertIn("same full-body height", four)
-                self.assertNotIn("43 to 45", rules)
-                for text in (four, example):
-                    self.assertIn("left two fifths", text)
-                    self.assertIn("each occupy one fifth", text)
-                    self.assertIn("tops of their heads level", text)
-                    self.assertIn("common floor line", text)
-                    self.assertNotIn("half", text)
-                    self.assertNotIn("smaller", text)
-                self.assertNotIn("%", example)
-
-    def test_photographic_directions_precede_posture(self):
-        for title in (MALE,):
-            with self.subTest(title=title):
-                rules, example = self.local[title].split("## Worked example")
-                self.assertIn("repeat the full frontal alignment", rules)
-                self.assertNotRegex(self.local[title], r"(?i)°|\d+\s*(?:deg|degrees?)\b")
-                self.assertIn("Never give numerical angles", rules)
-                self.assertNotIn("slightly ahead", example)
-                portrait, rest = example.split("First view,", 1)[1].split("Second view:")
-                front, rest = rest.split("Third view:")
-                side, back = rest.split("Fourth view, at the right:")
-                self.assertLess(front.index("shoulders and hips square"), front.index("weight"))
-                for view, cues in (
-                    (portrait, ("directly from the front", "face is centred", "both eyes meet the lens")),
-                    (front, ("directly from the front", "shoulders and hips square to the camera",
-                             "chest facing straight forward", "both arms", "knees and feet face forward",
-                             "both eyes meet the lens", "comfortably apart", "both hands", "left knee soft")),
-                    (side, ("directly from the side", "facing the left edge", "only one eye is visible",
-                            "hides the far shoulder")),
-                    (back, ("directly from behind", "back square to the camera", "face completely hidden",
-                            "both heels")),
-                ):
-                    for cue in cues:
-                        self.assertIn(cue.lower(), view.lower())
-
 
 class SheetWording:
     """What both presets share; the two classes below add the person's own words."""
@@ -207,6 +139,19 @@ class FemaleSheetTest(SheetWording, unittest.TestCase):
         # The user's rule: her body's own contours come first, the side view above all.
         self.assertIn("the garment keeps the natural projection of her bust", self.rules)
         self.assertIn("keeps the natural projection of her bust", self._views(self.output)[3])
+
+
+class MaleSheetTest(SheetWording, unittest.TestCase):
+    title, she, her, obj = MALE, "he", "his", "him"
+    other = r"(?i)\b(woman|female|she|her|breasts?|lisavx)\b"
+    crop = "framed from just above the top of his head to directly beneath his pectoral muscles"
+    outfit = "Every full figure names the upper garment, the trousers and the footwear."
+    portrait_names, shoes, side_piece = ("black bow tie", "ivory jacket"), r"\b(shoes?|heels?)\b", "steel watch"
+
+    def test_grooming_is_kept_and_never_invented(self):
+        self.assertIn("Never invent one, and never a beard or stubble.", self.rules)
+        self.assertIn("Keep the user's grooming and makeup exactly", self.rules)
+        self.assertIn("beard", self._views(self.output)[1])
 
 
 if __name__ == "__main__":
