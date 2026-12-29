@@ -484,12 +484,12 @@ def _gemini_thinking_level(model: str, level: str) -> str | None:
     return rules.resolve(rules.thinking("Gemini", model), level)[0] or level
 
 
-def _effort_for(provider: str, model: str, effort: str | None) -> str | None:
+def _effort_for(provider: str, model: str, effort: str | None, **facts) -> str | None:
     """The word a sender puts on the wire for an effort on this model; None sends nothing."""
     e = (effort or "").lower()
     if e in ("", "default"):
         return None
-    level, _ = rules.resolve(rules.thinking(provider, model), "off" if e == "none" else e)
+    level, _ = rules.resolve(rules.thinking(provider, model, **facts), "off" if e == "none" else e)
     return rules.wire(provider, model, level).get("reasoning_effort")
 
 
@@ -521,7 +521,8 @@ _ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # medium is high. The node sends Strata's word, so the log says what ran.
 def _strata_effort(model: str, effort: str) -> str | None:
     """Strata's word for an effort on this profile; None = "default", which sends nothing (the profile's level)."""
-    word = _effort_for("Strata", model, {"off": "none", "minimal": "low"}.get((effort or "").lower(), effort))
+    word = _effort_for("Strata", model, {"off": "none", "minimal": "low"}.get((effort or "").lower(), effort),
+                       profile=_strata_profile_cfg(model))
     return "off" if word == "none" else word
 
 
@@ -1895,7 +1896,7 @@ def _send_gemini_native(
     # 400 on thinkingBudget=0 ("Budget 0 is invalid. This model only works in
     # thinking mode.") and all three accept thinking_level, so route them as Gen-3.
     _is_gen3 = _gemini_is_gen3(model)
-    if _is_gemma or thinking_level == "default":  # default: Google's own level applies
+    if _is_gemma or (_is_gen3 and thinking_level == "default"):  # default: Google's own level applies
         pass
     elif _is_gen3:
         # No true "off" on Gen-3; "low" is the nearest to disabled.
@@ -3429,7 +3430,9 @@ def _local_facts(provider: str, model_name: str, server_url: str = "",
         return _strata_profile_cfg(model_name), None
     if proto == "lmstudio":
         base = _resolve_base_url(provider, server_url)
-        models = _lmstudio_models(base, _resolve_api_key(provider), wake=wake)
+        # A question is asked without a press, so another address gets no token. A run sends it, as the user chose.
+        own = base.rstrip("/") == str(PROVIDERS[provider].get("base_url") or "").rstrip("/")
+        models = _lmstudio_models(base, _resolve_api_key(provider) if wake or own else "", wake=wake)
         return None, next((m for m in models if m.get("key") == model_name), None) or {}
     return None, None
 

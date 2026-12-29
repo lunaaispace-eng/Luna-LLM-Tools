@@ -327,6 +327,12 @@ class StrataPayloadTest(StrataBase):
         self.write(model=GLIMMER, thinking="recommended")
         self.assertEqual(self.server.chat()["reasoning_effort"], "high")
 
+    def test_a_glimmer_profile_under_another_name_keeps_medium(self):
+        """The profile says which family it is, not its file name."""
+        for profile, level in (({"family": "glimmer"}, "medium"), ({"family": "qwen4"}, "high")):
+            with mock.patch.object(self.mod, "_strata_profile_cfg", return_value=profile):
+                self.assertEqual(self.mod._strata_effort("mine", "medium"), level, profile)
+
     def test_glimmer_gets_its_own_values(self):
         for level, word in (("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("off", "low")):
             with self.subTest(level=level):

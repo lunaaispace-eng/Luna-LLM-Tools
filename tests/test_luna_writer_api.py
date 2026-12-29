@@ -47,6 +47,30 @@ class WriterApiTest(unittest.TestCase):
     def test_version(self):
         self.assertEqual(self.api.API_VERSION, 5)
 
+    def test_asking_never_sends_lm_studios_token_to_another_address(self):
+        """A question is asked without a press, while the address may still be typed. Only a run sends the token there."""
+        node, asked = self.api_node, []
+        record = {"key": "own-model", "capabilities": {"reasoning": {"allowed_options": ["off", "on"], "default": "on"}}}
+
+        def models(base, key=None, wake=False):
+            asked.append((base, key, wake))
+            return [record]
+        own = node.PROVIDERS["LM Studio"]["base_url"].rstrip("/")
+        with mock.patch.object(node, "_lmstudio_models", models), mock.patch.object(node, "_resolve_api_key", return_value="made-up"):
+            for url in ("", own + "/", "http://192.168.1.20:1234/v1"):
+                self.api.thinking_levels(provider="LM Studio", model_name="own-model", server_url=url)
+                self.api.sent_settings(provider="LM Studio", model_name="own-model", server_url=url)
+            node._local_facts("LM Studio", "own-model", "http://192.168.1.20:1234/v1")
+        self.assertEqual(asked, [(own, "made-up", False)] * 4 + [("http://192.168.1.20:1234/v1", "", False)] * 2
+                         + [("http://192.168.1.20:1234/v1", "made-up", True)])
+
+    def test_a_model_lm_studio_does_not_list_is_not_known(self):
+        """Its server is off or has no such model. "No levels" would be a guess: a run starts the server and may think."""
+        with mock.patch.object(self.api_node, "_lmstudio_models", lambda *a, **k: []):
+            self.assertIs(self.api.thinking_levels(provider="LM Studio", model_name="own-model")["known"], False)
+        with mock.patch.object(self.api_node, "_lmstudio_models", lambda *a, **k: [{"key": "own-model"}]):
+            self.assertNotIn("known", self.api.thinking_levels(provider="LM Studio", model_name="own-model"))
+
     def test_the_rules_are_the_writers_own(self):
         """Version 5, for Luna Director: which levels a model has, what a request gets, what an old choice means."""
         rules = self.api_node.rules

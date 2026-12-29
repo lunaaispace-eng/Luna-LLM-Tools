@@ -176,17 +176,13 @@ def quality_settings(*, provider: str, model_name: str, quality: str) -> dict | 
     return _api()._request_quality_settings(provider, model_name, quality)
 
 
-def _facts(provider: str, model_name: str, server_url: str) -> dict:
-    """A local model's own levels: Strata's run config, LM Studio's entry. It starts no server and asks nobody else."""
-    profile, record = _api()._local_facts(provider, model_name, server_url, wake=False)
-    return {"profile": profile, "reasoning": _api()._lm_reasoning(record)}
-
-
 def thinking_levels(*, provider: str, model_name: str, server_url: str = "") -> dict:
     """The thinking levels this model has and the recommended one: {"options": [...], "recommended": "medium"}. No
-    options: the model has no control. The words are writer_rules.LEVELS; "recommended" is a valid choice too."""
-    have = _api().rules.thinking(provider, model_name, **_facts(provider, model_name, server_url))
-    return {"options": list(have.options), "recommended": have.recommended}
+    options: the model has no control. The words are writer_rules.LEVELS; "recommended" is a valid choice too.
+    "known": False is added when LM Studio does not list the model (its server is off): what a run gets is open then."""
+    profile, record = _api()._local_facts(provider, model_name, server_url, wake=False)
+    have = _api().rules.thinking(provider, model_name, profile=profile, reasoning=_api()._lm_reasoning(record))
+    return {"options": list(have.options), "recommended": have.recommended, **({"known": False} if record == {} else {})}
 
 
 def sent_settings(*, provider: str, model_name: str, thinking: str = "recommended", server_url: str = "") -> dict:

@@ -115,6 +115,21 @@ class Gemini4LevelsTest(unittest.TestCase):
         self.assertEqual(seen["thinking_config"].thinking_level.lower(), "xhigh")
         self.assertIsNone(seen["thinking_config"].thinking_budget)
 
+    def test_gemini_2_5_keeps_the_budget_its_caller_names(self):
+        """It has no levels, only a budget. Luna-Studio names one, and the rule table's "default" must not drop it."""
+        seen = {}
+
+        def config(**kw):
+            seen.update(kw)
+            raise RuntimeError("stop here")
+        with mock.patch("google.genai.Client"), mock.patch("google.genai.types.GenerateContentConfig", side_effect=config):
+            with self.assertRaises(RuntimeError):
+                self.mod._send_gemini_native(
+                    base_url="", api_key="AQ.k", model="gemini-2.5-flash", messages=[{"role": "user", "content": "hi"}],
+                    sampling={}, output_format="text", stop_sequences=[], thinking_budget=8192, thinking_level="default",
+                    timeout=10.0, vertex=True)
+        self.assertEqual(seen["thinking_config"].thinking_budget, 8192)
+
     def test_antigravity_slugs(self):
         slug = self.mod._agy_slug
         self.assertEqual(slug("gemini-4-neon", "xhigh"), "gemini-4-neon-xhigh")
