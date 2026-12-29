@@ -16,6 +16,8 @@
 // 2026-12-28 the cards write the level itself into `thinking`; the look stayed.
 
 import { app } from "/scripts/app.js";
+import { api } from "/scripts/api.js";
+import { FILE, keyOf, parse, pick, startOf } from "./llm_prompt_api_defaults.mjs";
 import { legacyThinking, wasSaved } from "./llm_prompt_api_legacy.mjs";
 import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=10";
 
@@ -250,6 +252,90 @@ function refreshInfo(node, force = false) {
     });
 }
 
+/* ----------------------------------------------- "Save as default" (⚙) */
+
+let _store = parse("");   // what was saved (llm_prompt_api_defaults.mjs), read when the page starts
+
+async function readStore() {
+    const r = await api.getUserData(FILE, { timeoutMs: 10000 });
+    if (r.status === 404) return parse("");   // nothing saved yet
+    if (r.status !== 200) throw new Error(`${r.status} ${r.statusText}`);
+    return parse(await r.text());
+}
+
+const nodeKey = (node) => keyOf(provOf(node), modelOf(node));
+const rawValues = (node) => Object.fromEntries(node.widgets.filter((w) => w.name !== FACE).map((w) => [w.name, w.value]));
+
+// Settings only, without their callbacks. A choice this version of the node does not offer is left out.
+function applyValues(node, values) {
+    for (const [name, v] of Object.entries(values)) {
+        const w = widget(node, name);
+        const list = w?.options?.values;
+        if (w && !(Array.isArray(list) && !list.includes(v))) w.value = v;
+    }
+}
+
+// From here on the node's settings belong to the model it holds, and a pick of another one is followed.
+function settle(node) {
+    node.__llmaKey = nodeKey(node);
+    node.__llmaReady = true;
+}
+
+// Own sliders saved for the model: llm_prompt_presets.js then leaves them alone.
+function markSliders(node) {
+    node.__llmaSavedSampling = _store.models[node.__llmaKey]?.auto_settings === false;
+}
+
+// The provider's model list anew, the chosen model stays. Never the paid re-check of refreshList (↻).
+function askList(node) {
+    const pw = widget(node, "provider");
+    node.__llmKeepModel = true;
+    try { pw?.callback?.(pw.value, app.canvas, node); } finally { node.__llmKeepModel = false; }
+}
+
+// A new node takes the saved start. The model is written even when no list names it, as in a saved workflow.
+function startNode(node) {
+    const start = startOf(_store);
+    const pw = widget(node, "provider");
+    const mw = widget(node, "model_name");
+    if (!start || !mw || !pw?.options?.values?.includes(start.provider)) return false;
+    pw.value = start.provider;
+    const list = mw.options?.values || [];
+    if (!list.includes(start.model)) mw.options.values = [start.model, ...list];
+    mw.value = start.model;
+    applyValues(node, start.values);
+    return true;
+}
+
+// A new node is one that nothing has filled a moment after it was made: a load, a paste and a clone configure it in the
+// same go, an imported API prompt calls every widget's callback (frontend 1.62.3).
+function watchBirth(node) {
+    node.__llmaOwn = rawValues(node);
+    const made = JSON.stringify(node.__llmaOwn);
+    queueMicrotask(() => {
+        if (node.__llmaReady) return;   // configured
+        const started = !node.__llmaPicked && JSON.stringify(rawValues(node)) === made && startNode(node);
+        settle(node);
+        if (!started) return;
+        markSliders(node);
+        askList(node);
+        renderFace(node);
+        notifyGraphChanged();
+    });
+}
+
+// Another model was picked: its saved settings come, those the last model's default brought go.
+function followModel(node) {
+    const key = nodeKey(node);
+    if (!node.__llmaReady || key === node.__llmaKey) return;
+    const address = widget(node, "server_url")?.value;
+    applyValues(node, pick(_store, node.__llmaKey, key, rawValues(node), node.__llmaOwn));
+    settle(node);
+    markSliders(node);
+    if (widget(node, "server_url")?.value !== address) askList(node);
+    notifyGraphChanged();
+}
+
 /* ----------------------------------------------------------------- face */
 
 const chosenOf = (node) => String(widget(node, "thinking")?.value ?? REC);
@@ -461,10 +547,7 @@ async function refreshList(node, btn) {
             refresh: "1" });
         await fetch(`/llm_prompt_api/models?${q}`);
     } catch (_) { /* the list below still refreshes from what the server has */ }
-    // The provider widget's callback (llm_prompt_api.js) reloads the dropdown.
-    const pw = widget(node, "provider");
-    node.__llmKeepModel = true;
-    try { pw?.callback?.(pw.value, app.canvas, node); } finally { node.__llmKeepModel = false; }
+    askList(node);   // the provider widget's callback (llm_prompt_api.js) reloads the dropdown
     await fetchInfo(node, true);
     btn?.classList.remove("busy");
     renderFace(node);
@@ -884,6 +967,9 @@ function onVueModeChange(cb) {
 
 app.registerExtension({
     name: "Luna-LLMPrompt.APIFace",
+    async init() {
+        try { _store = await readStore(); } catch (e) { console.warn("[Luna-LLMPromptAPI] the saved defaults could not be read:", e); }
+    },
     async setup() {
         onVueModeChange(() => {
             for (const n of app.graph?._nodes || []) {
@@ -906,7 +992,17 @@ app.registerExtension({
                 const mw = widget(this, name);
                 if (!mw) continue;
                 const cb = mw.callback;
-                mw.callback = (...a) => { const rr = cb?.apply(mw, a); refreshInfo(this); return rr; };
+                mw.callback = (...a) => {
+                    const rr = cb?.apply(mw, a);
+                    if (name === "model_name") { this.__llmaPicked = true; followModel(this); }
+                    refreshInfo(this);
+                    return rr;
+                };
+            }
+            const pw = widget(this, "provider");
+            if (pw) {   // two providers can have a model of the same name: then only this callback runs
+                const cb = pw.callback;
+                pw.callback = (...a) => { this.__llmaPicked = true; const rr = cb?.apply(pw, a); followModel(this); return rr; };
             }
             for (const [name, after] of [["thinking", renderFace], ["auto_settings", refreshInfo], ["cache", refreshInfo]]) {
                 const tw = widget(this, name);
@@ -915,6 +1011,7 @@ app.registerExtension({
                 tw.callback = (...a) => { const rr = cb?.apply(tw, a); after(this); return rr; };
             }
             applyVisibility(this);
+            watchBirth(this);
             this.__llmaFresh = true;
             setTimeout(() => refreshInfo(this), 150);
             setTimeout(() => applyVisibility(this, { resize: !!this.__llmaFresh }), 100);
@@ -932,6 +1029,7 @@ app.registerExtension({
                 takeOverThinking(this, info);
                 takeOverAnswer(this, info);
             } catch (e) { console.error("[Luna-LLMPromptAPI] old workflow load", e); }
+            settle(this);
             renderFace(this);
             setTimeout(() => refreshInfo(this), 200);
             setTimeout(() => {

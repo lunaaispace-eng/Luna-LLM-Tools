@@ -270,6 +270,7 @@ class Page(unittest.TestCase):
         const widget=(n,name)=>n.widgets.find(w=>w.name===name);
         """ + "function updateModelDropdown(" + api.split("function updateModelDropdown(")[1].split("\n}\n")[0] + "\n}\n" \
             + "async function refreshModels(" + api.split("async function refreshModels(")[1].split("\n}\n")[0] + "\n}\n" \
+            + "function askList(" + face.split("function askList(")[1].split("\n}\n")[0] + "\n}\n" \
             + "async function refreshList(" + face.split("async function refreshList(")[1].split("\n}\n")[0] + "\n}\n" \
             + "const onProvider=node=>" + api.split('watch("provider", () => {')[1].split("refreshModels(")[1].split(";")[0].join(["refreshModels(", ";\n"]) + """
         const make=()=>{const node={setDirtyCanvas(){}};node.widgets=[{name:"provider",value:"P",callback:()=>onProvider(node)},{name:"model_name",value:"chosen",options:{values:[]}}];return node;};

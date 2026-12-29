@@ -173,7 +173,7 @@ function detectFamily(modelName) {
 
 function applyPreset(node, presetKey) {
     const preset = PRESETS[presetKey];
-    if (!preset) return;
+    if (!preset || node.__llmaSavedSampling) return;   // the model's saved default holds own sliders (llm_prompt_api_face.js)
 
     const applied = [];
     for (const [name, value] of Object.entries(preset.values)) {
@@ -235,8 +235,11 @@ function hookProviderWidget(node) {
         }
         // Model options rebuild asynchronously after a provider switch; re-hook
         // and apply on the next tick once the new model value has settled.
+        // ↻ calls this too, with the model kept: then the sliders stay as they are.
+        const kept = node.__llmKeepModel === true;
         setTimeout(() => {
             hookModelWidget(node);
+            if (kept) return;
             const mw = node.widgets?.find((widget) => widget.name === "model_name");
             if (mw) {
                 const family = detectFamily(mw.value);

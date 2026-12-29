@@ -136,6 +136,24 @@ class SaveAsDefaultTest(unittest.TestCase):
         store = saved((*LUNA, SAVED))
         self.assertEqual(self.one("parse", json.dumps(store)), store)
 
+    def test_who_keeps_the_sliders(self):
+        """web/llm_prompt_presets.js writes the model family's values 200 ms after another provider was picked. The refresh
+        button calls the same hook with the model kept, and a model saved with own sliders has them already."""
+        page = (Path(__file__).resolve().parent.parent / "web" / "llm_prompt_presets.js").read_text(encoding="utf-8")
+        code = page.replace('import { app } from "/scripts/app.js";', "let ext;const app={registerExtension(x){ext=x;}};") + """
+        console.log=()=>{};
+        const make=async()=>{const type=function(){};await ext.beforeRegisterNodeDef(type,{name:"Luna-LLMPromptAPI"});const node=new type();
+          node.setDirtyCanvas=()=>{};node.widgets=[{name:"provider"},{name:"model_name",value:"gemma-4-12b"},{name:"temperature",value:0.55}];
+          node.onNodeCreated();return node;};
+        (async()=>{const nodes=[await make(),await make(),await make()],[picked,kept,saved]=nodes;
+          picked.widgets[0].callback();
+          kept.__llmKeepModel=true;kept.widgets[0].callback();kept.__llmKeepModel=false;
+          saved.__llmaSavedSampling=true;saved.widgets[0].callback();
+          await new Promise(r=>setTimeout(r,400));
+          process.stdout.write(JSON.stringify(nodes.map(n=>n.widgets[2].value)));process.exit(0);})();"""
+        done = subprocess.run(["node", "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(json.loads(done.stdout or "null"), [1.0, 0.55, 0.55], done.stderr[-800:])
+
 
 if __name__ == "__main__":
     unittest.main()
