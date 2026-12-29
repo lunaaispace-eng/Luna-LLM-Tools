@@ -127,6 +127,12 @@ class SaveAsDefaultTest(unittest.TestCase):
         later = saved((*GROK, {"thinking": "low"}), into=store)
         self.assertEqual(self.one("stateOf", later, *LUNA, SAVED), {"isDefault": False, "saved": True})
 
+    def test_a_setting_that_was_not_saved(self):
+        """It was wired, or came with a later version: a new node has the pack's value there and still is the default."""
+        store, plain = saved((*LUNA, SAVED)), {"timeout_seconds": 120}
+        self.assertTrue(self.one("stateOf", store, *LUNA, {**SAVED, "timeout_seconds": 120}, plain)["isDefault"])
+        self.assertFalse(self.one("stateOf", store, *LUNA, {**SAVED, "timeout_seconds": 300}, plain)["isDefault"])
+
     def test_a_damaged_file(self):
         for text in ("{", "[]", "", "null", '{"models": 3}', '{"models": {}, "start": 5}'):
             with self.subTest(text):

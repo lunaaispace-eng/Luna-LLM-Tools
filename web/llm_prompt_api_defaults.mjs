@@ -79,11 +79,13 @@ export function release(store, provider, model, now, own) {
     return back;
 }
 
-export function stateOf(store, provider, model, values) {
+// `plain` holds the pack's values: a new node has them where nothing was saved (a wired setting, one of a later version).
+export function stateOf(store, provider, model, values, plain = {}) {
     const start = startOf(store);
     const isStart = !!start && start.provider === provider && start.model === model;
+    const fresh = { ...plain, ...start?.values };
     return {
-        isDefault: isStart && Object.entries(values).every(([name, value]) => start.values[name] === value),
+        isDefault: isStart && Object.entries(values).every(([name, value]) => fresh[name] === value),
         saved: keyOf(provider, model) in store.models,
     };
 }

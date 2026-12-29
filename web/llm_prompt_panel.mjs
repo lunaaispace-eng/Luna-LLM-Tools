@@ -98,6 +98,7 @@ const CSS = (C) => `
 .llmp-from{margin:0}.llmp-from:empty,.llmp-with>.llmp-ch:empty{display:none}
 .llmp-f{border-top:1px solid ${C.border};padding:8px 14px;display:flex;justify-content:space-between;color:${C.muted};font-size:12.5px}
 .llmp-f span{cursor:pointer}.llmp-f span:hover{color:${C.accent}}
+.llmp-f .still,.llmp-f .still:hover{cursor:default;color:${C.muted}}
 `;
 
 let _panel = null;   // { el, node, cleanup }
@@ -132,7 +133,8 @@ export function openPanel(node, api) {
     // Optional (the API node, 2026-10-12): sections, levelOwned, autoOwned, title,
     // sectionNote(node, title) -> text | undefined, rowVisible(node, name) -> bool,
     // autoValue(node, name) -> the value Auto sends for a dimmed row, or undefined (then the widget's),
-    // note(node, name) -> a few words beside the control, shown(node, name, value) -> what a number box shows for a value.
+    // note(node, name) -> a few words beside the control, shown(node, name, value) -> what a number box shows for a value,
+    // defaults: { view(node) -> null | { label, title, press, forget }, save(node), forget(node) }, two words in the footer.
     // Left out, the GGUF node's own tables and notes apply unchanged.
     if (isPanelOpenFor(node)) { closePanel(); return; }
     closePanel();
@@ -154,7 +156,8 @@ export function openPanel(node, api) {
     el.innerHTML = `<div class="llmp-h"><span>⚙</span><span class="t">${api.title || "Settings"}</span>
 <span class="llmp-lv"></span><button class="llmp-reset" title="Back to the quality level">reset</button>
 <button class="llmp-x" title="Close">✕</button></div><div class="llmp-b"></div>
-<div class="llmp-f"><span data-act="shownode">Show all settings on the node</span><span data-act="close">Done</span></div>`;
+<div class="llmp-f"><span data-act="shownode">Show all settings on the node</span>${api.defaults
+    ? `<span data-act="default"></span><span data-act="forget" title="Delete what was saved for this model">forget</span>` : ""}<span data-act="close">Done</span></div>`;
     const body = el.querySelector(".llmp-b");
     const refreshers = [];
 
@@ -241,6 +244,18 @@ export function openPanel(node, api) {
         lvEl.style.display = lv ? "" : "none";
         resetEl.style.display = lv === "custom" && node.properties.llmLastLevel ? "" : "none";
         for (const f of refreshers) f();
+        refreshDefault();
+    }
+    function refreshDefault() {
+        const d = api.defaults?.view(node);
+        for (const [act, shown] of [["default", !!d], ["forget", !!d?.forget]]) {
+            const span = el.querySelector(`.llmp-f [data-act=${act}]`);
+            if (span) span.style.display = shown ? "" : "none";
+            if (act !== "default" || !d) continue;
+            span.textContent = d.label;
+            span.title = d.title;
+            span.classList.toggle("still", !d.press);
+        }
     }
     resetEl.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -252,6 +267,8 @@ export function openPanel(node, api) {
         const act = e.target.dataset?.act;
         if (act === "close") closePanel();
         if (act === "shownode") { closePanel(); api.showOnNode(node); }
+        if (act === "default" && api.defaults.view(node)?.press) api.defaults.save(node);
+        if (act === "forget") api.defaults.forget(node);
     });
     el.addEventListener("keydown", (e) => { if (e.key !== "Escape") e.stopPropagation(); });
     el.addEventListener("pointerdown", (e) => e.stopPropagation());

@@ -17,9 +17,9 @@
 
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
-import { FILE, keyOf, parse, pick, startOf } from "./llm_prompt_api_defaults.mjs";
+import { FILE, forget, keyOf, parse, pick, release, save, startOf, stateOf } from "./llm_prompt_api_defaults.mjs";
 import { legacyThinking, wasSaved } from "./llm_prompt_api_legacy.mjs";
-import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=10";
+import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=11";
 
 const NODE = "Luna-LLMPromptAPI";
 const FACE = "llm_api_face";
@@ -659,7 +659,78 @@ const PICTURE_INPUTS = ["image", "reference_image", "refs", "video"];
 const sendsPictures = (node) => (node.inputs || []).some((i) => PICTURE_INPUTS.includes(i.name) && i.link != null);
 const AUTO_KEY = { repeat_penalty: "repetition_penalty" };
 
+// What "Save as default" would save: the settings the model has, as the words and numbers they stand for, so a later change
+// in the pack does not move them. null until the server has answered for the model.
+function valuesOf(node) {
+    if (!infoOf(node)?.settings) return null;
+    const out = {};
+    for (const [name] of SECTIONS.flatMap((s) => s.rows)) {
+        const w = widget(node, name);
+        const has = settingOf(node, name)?.default;
+        if (!w || has === undefined || node.inputs?.some((i) => i.name === name && i.link != null)) continue;
+        if (SAMPLING.indexOf(name) > 0 && !ownSampling(node)) continue;   // Auto sends the card's, not the sliders
+        out[name] = name === "thinking" ? sentOf(node)?.thinking : name === "max_tokens" ? w.value || has : w.value;
+    }
+    return out;
+}
+
+// Reads the file anew (another tab may have saved), changes it, writes it. The node keeps how that went for the footer.
+async function changeStore(node, change) {
+    const values = JSON.stringify(valuesOf(node));
+    node.__llmaSaving = { busy: true };
+    refreshPanel(node);
+    try {
+        const store = change(await readStore());
+        await api.storeUserData(FILE, store, { overwrite: true, stringify: true, throwOnError: true, timeoutMs: 10000 });
+        _store = store;
+        node.__llmaSaving = null;
+        markSliders(node);
+        return true;
+    } catch (e) {
+        console.warn("[Luna-LLMPromptAPI] the default could not be saved:", e);
+        node.__llmaSaving = { failed: values };
+        return false;
+    } finally {
+        refreshPanel(node);
+    }
+}
+
+const DEFAULTS = {
+    view(node) {
+        const model = modelOf(node);
+        const values = valuesOf(node);
+        if (!values || !model || model.startsWith("<")) return null;   // "<start LM Studio's server …>" is no model
+        const { settings, sent } = infoOf(node);
+        const plain = Object.fromEntries(Object.entries(settings).map(([name, has]) => [name, has.default]));
+        plain.thinking = sent?.[REC]?.thinking;
+        const { isDefault, saved } = stateOf(_store, provOf(node), model, values, plain);
+        const { busy, failed } = node.__llmaSaving || {};
+        if (busy) return { label: "saving…", title: "", press: false, forget: false };
+        if (failed === JSON.stringify(values)) {
+            return { label: "could not save", title: "ComfyUI did not take it. What was saved before is still there. Press to try again.",
+                press: true, forget: saved };
+        }
+        if (isDefault) return { label: "✓ default", title: `New nodes start with ${model} and these settings.`, press: false, forget: true };
+        return { label: "Save as default", title: `New nodes start with ${model} and these settings. Picking ${model} brings them too.`,
+            press: true, forget: saved };
+    },
+    save(node) {
+        const now = [provOf(node), modelOf(node), valuesOf(node)];
+        return changeStore(node, (store) => save(store, ...now));
+    },
+    async forget(node) {
+        const which = [provOf(node), modelOf(node)];
+        let old;
+        const done = await changeStore(node, (store) => { old = store; return forget(store, ...which); });
+        if (!done || nodeKey(node) !== keyOf(...which)) return;
+        applyValues(node, release(old, ...which, rawValues(node), node.__llmaOwn));
+        refreshInfo(node);
+        notifyGraphChanged();
+    },
+};
+
 const PANEL_API = {
+    defaults: DEFAULTS,
     C, widget, setLevel,
     setValue: (n, name, v) => (name === "thinking" ? setThinking(n, v) : setValue(n, name, v)),
     autoValue(n, name) {
