@@ -26,8 +26,7 @@ This pack is aimed at image and video generation workflows where an LLM turns a 
 - Native mode exports the logical clip as MP4/H.264, retaining its audio and trim, uploads it through Gemini Files,
   waits for processing, and deletes that temporary upload after generation (including error paths).
 - Higher sampling rates/counts increase token use and cost.
-- The 15 minutes a request may take count for the processing wait and for each SDK request, not for the whole
-  export, upload and generation.
+- Sending the clip and Google's reading of it may take 15 minutes. From then on the timeout in ⚙ counts, as for any request.
 - The `log` output identifies native video versus silent sampled frames.
 - Image batches remain supported alongside video, in their original image order.
 
@@ -268,10 +267,12 @@ Like the local node, the API node shows a compact face; every other setting live
   models: see [When a provider is contacted](#when-a-provider-is-contacted).
 - **Prompt quality**: `Fast`, `Normal`, `Quality`, `Ultra` are the thinking levels of the chosen model, lowest first. Each
   card shows what it sends; a dimmed card is the same as the one before it. A new node starts on the level the model's
-  maker recommends. The line below says what is sent; hold the mouse on it for the rest. ⚙ shows every level the model
-  has. See [What each model gets](#what-each-model-gets).
-- **Last run**: time, tokens, the model that actually answered, and **view thinking** when the provider returns
-  its reasoning (Gemini, LM Studio).
+  maker recommends. The line below says what is sent; hold the mouse on it for the rest. See
+  [What each model gets](#what-each-model-gets).
+- **⚙** shows the settings the chosen model has, and no others: every level, the cache, the answer length and the timeout.
+  They start on the right value for that model and can be changed. The sampling sliders belong to local servers.
+- **Last run**: time, tokens, how much came from the maker's cache, the model that actually answered, and **view thinking**
+  when the provider returns its reasoning.
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
 
 Workflows saved before 28 December 2026 keep the level they were set to. `Fast`, the old default, becomes the recommended
@@ -279,44 +280,57 @@ level: slower and better.
 
 ### What each model gets
 
-You choose the provider, the model and how long it thinks. The node sets everything else from one table
-([`writer_rules.py`](../writer_rules.py)), read from the makers' own pages on 28 December 2026. The face, the console and
-the request use the same answer.
+Every value starts where one table ([`writer_rules.py`](../writer_rules.py)) puts it, read from the makers' own pages on 28 and
+29 December 2026. The face, the settings panel, the console and the request use the same answer.
 
 | Provider · model | Thinking levels | Recommended |
 | --- | --- | --- |
-| OpenAI, Codex · gpt-6.3-astra, 6.2-astra, 6.2-sol, 6.1-sol, 6.1-terra | low, medium, high, extra high | medium |
-| OpenAI · gpt-6-sol, 6-luna, the 5.6 family | also off | medium |
-| Claude (API and Max) · Opus 5.5 and 5.6, Sonnet 5.6, Haiku 5.5 | low, medium, high, extra high | medium |
-| Claude (API and Max) · Sonnet 5.5, Fable | low, medium, high, extra high | high |
-| Gemini · Neon, Hydrogen | low, medium, high, extra high | high |
-| Gemini · Helium | also minimal | high |
-| Gemini · Carbon, Argon, 3.8 and 3.7 Flash | low, medium, high | medium |
-| Gemini · 3.6 and 3.5 Flash | minimal, low, medium, high | medium |
-| Gemini · 3.1 Pro | low, medium, high | high |
-| Gemini · Flash-Lite | minimal, low, medium, high | minimal |
-| Grok (API and SuperGrok) · 4.7, 4.6 | low, medium, high, extra high | low |
-| Grok · 4.5 | low, medium, high | low |
-| Grok · 4.3 | off, low, medium | off |
+| Claude API · Opus 5.6, Sonnet 5.6 | low, medium, high, extra high, max | medium |
+| Claude API · Haiku 5.5 | also off | medium |
+| Claude API · Fable 5.2 | low, medium, high, extra high, max | high |
+| Claude Max · the same four | low, medium, high, extra high, max | the same |
+| OpenAI · gpt-6.3-astra, 6.2-sol, 6.1-terra | low, medium, high, extra high | medium |
+| OpenAI · gpt-6-luna | also off | medium |
+| Codex · gpt-6.3-astra, 6.2-sol, 6.1-terra | low, medium, high, extra high, max, ultra | medium |
+| Codex · gpt-6-luna | low, medium, high, extra high, max | medium |
+| Gemini, Vertex · Neon, Hydrogen | low, medium, high, extra high | high |
+| Gemini, Vertex · Helium | also minimal | high |
+| Gemini, Vertex · Carbon | low, medium, high | medium |
+| Gemini, Vertex · 3.5 Flash-Lite | minimal, low, medium, high | minimal |
+| Antigravity · Neon | low, medium, high, extra high | high |
+| Antigravity · Helium | low, medium, high, extra high | medium |
+| Antigravity · Carbon, Hydrogen | low, medium, high | medium |
+| Antigravity · Claude Opus 5.5, Sonnet 5.5 | low, medium, high, max | medium |
+| Antigravity · gpt-6.2-sol | low, medium, high, extra high, max | medium |
+| Antigravity · gpt-6-luna | also off | medium |
+| Grok, SuperGrok · 4.7 | low, medium, high, extra high | low (xAI: high) |
+| Grok · 4.3 | off, low, medium | off (xAI: low) |
 | Strata · Glimmer | low, medium, high, extra high | the profile's own |
 | Strata · Qwen4 | off, low, high, extra high | the profile's own |
 | LM Studio | the model's own | off, because of the 8k context |
 
+- **The lists** hold the newest model of each kind, and an older one only when it is cheaper (Grok 4.3). A model whose end is
+  announced is left out. **↻** follows the same rule: a new version takes the old one's place. A workflow saved with an older
+  model keeps it and runs on it, with that model's own settings.
 - A level the model does not have becomes the nearest one, and the node says so. Gemma, Claude Haiku 4.5, Grok 4.20 and
   Custom servers have no control.
 - **Grok** cannot stop thinking, except 4.3. The node sends the lowest level and tells it to write at once. Measured on
   grok-4.7 with a long preset, average of 3 (2 December 2026): API low 13 s, medium 30 s; SuperGrok low 35 s, medium
   64 s; high 1 to 4 minutes.
-- **Sampling.** Cloud models get no temperature or top_p: Google ignores them from 3.5 Flash on, OpenAI and Claude refuse
-  them while they think. Local models get their model card's values
-  ([below](#model-card-sampling-auto_settings)). A workflow that had `auto_settings` off keeps its own values where the
-  maker uses them.
+- **Sampling.** Models on an API or a subscription get no temperature or top_p: Google ignores them, OpenAI and Claude refuse
+  them while the model thinks, and the maker's own values apply. Local models get their model card's values
+  ([below](#model-card-sampling-auto_settings)) or, with `auto_settings` off, your sliders.
 - **Pictures** go out with at most 2 megapixels on every route. Claude refuses a picture above 10 MB.
-- **Cache.** OpenAI keeps the preset for 30 minutes, Claude for 5. Google, xAI and the subscriptions do it by themselves.
-  A preset that is written again within that time costs 5 to 10 % of its price.
-- **Reply room.** Thinking counts against the reply limit, so OpenAI, Claude and Grok get 28,000 tokens on top of
-  `max_tokens`, from high on 60,000. Only what is written is billed. Google keeps its own limit.
-- **Waiting.** A request may take 15 minutes. One that runs out of time is never sent again, because both would be billed.
+- **Cache.** OpenAI keeps the preset for 30 minutes, Claude's API for 5; ⚙ can switch it off. A preset that is written again
+  within that time costs 5 to 10 % of its price. Google, xAI and the subscriptions do it by themselves. The last-run line says
+  how much came from the cache.
+- **Answer length.** 16,384 tokens on every API, 4,096 on a local server. The thinking gets its own room on top: 28,000 tokens,
+  from high on 60,000 (Google counts both together and stops at 65,536). Only what is written is billed. The subscriptions'
+  programs have limits of their own.
+- **Waiting.** The timeout, 120 seconds, counts the time in which nothing arrives. A model that thinks or writes is never cut
+  off, however long it takes. OpenAI, Codex and Antigravity send nothing while they think (measured 29 December 2026), so from
+  high up the node waits at least 10 minutes for them. A request that ran out of time is never sent again, because both would
+  be billed.
 - A call that fails leaves one line with the maker's reason in ComfyUI's console.
 
 ### Providers
@@ -325,8 +339,8 @@ the request use the same answer.
 | --- | --- | --- |
 | `Gemini` | Native Gemini REST through `google-genai`. Default provider. | `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `GOOGLE_GEMINI_API_KEY`. |
 | `Grok (xAI)` | xAI OpenAI-compatible chat endpoint. | `XAI_API_KEY` or `GROK_API_KEY`. |
-| `OpenAI` | OpenAI Chat Completions, dropdown limited to the GPT-5.6 and GPT-6 families. | `OPENAI_API_KEY`. |
-| `Anthropic` | The Anthropic Messages API (Claude Opus, Sonnet, Haiku, Fable) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). Dropdown limited to the Claude 5 family. | `ANTHROPIC_API_KEY`. |
+| `OpenAI` | OpenAI Chat Completions. | `OPENAI_API_KEY`. |
+| `Anthropic` | The Anthropic Messages API (Claude Opus, Sonnet, Haiku, Fable) through the official `anthropic` SDK, on your **API credit** (not the Max subscription). | `ANTHROPIC_API_KEY`. |
 | `LM Studio` | Local models through LM Studio's own REST API (`http://127.0.0.1:1234`). | None (or `LM_API_TOKEN` if the server requires one). |
 | `Strata` | Local Qwen4 and Glimmer through [Strata](https://github.com/Niko1221/Strata): the node starts the chosen profile on the run (`strata serve`, OpenAI-compatible at `http://127.0.0.1:8093/v1`) and stops it after. | None. Needs `STRATA_CMD` and `STRATA_HOME` (below). |
 | `Claude (Max)` | Your Claude Max **subscription** through the Claude Code CLI (`claude -p`) — no API key. If ComfyUI's environment holds `ANTHROPIC_API_KEY`, this route starts without it, so the key is never billed here. | The CLI's own login. |
@@ -481,30 +495,27 @@ API-specific controls (in ⚙, shown per provider) include:
 
 `server_url` shows only for LM Studio, Strata and Custom. Cloud providers (Gemini, Vertex, Grok, OpenAI, Anthropic) always use their own address, so your key goes only there.
 
-```text
-thinking
-server_url
-model_filter
-max_tokens
-stop_sequences
-vision_mp
-validate
-video_input_mode
-video_sample_frames
-gemini_video_fps
-min_p, repeat_penalty, context_length, unload_after_run   (LM Studio; Strata: all but context_length)
-```
+| Setting | Shown for |
+| --- | --- |
+| `thinking` | every model with levels |
+| `cache` | Claude API, OpenAI (elsewhere a line says who does it) |
+| `max_tokens` | every API, LM Studio, Strata, Custom |
+| `stop_sequences` | Gemini, Vertex, Claude API, Strata, Custom |
+| `auto_settings` and the sampling sliders | LM Studio, Strata, Custom |
+| `gemini_video_fps` | Gemini |
+| `context_length`, `unload_after_run`, `server_url` | the local routes that use them |
+| format, split, check, picture size, video, the list filter, `timeout_seconds` | everybody |
 
 - Optional inputs: `style`, `context`, `width` / `height`, `image`, `video`, `audio`, `frames`, `asset_brief`, `refs`
   (same meaning as on the local node).
 - Every provider gets the `refs` labels: next to each picture where it takes text and pictures in turn, as an
   attach-order list on Codex, and in the file names on Antigravity. The clip stills go on every provider; the refs sounds only
-  on Gemini, Gemini (Vertex) and Gemini (Antigravity), not with a Gemma model. Every
+  to the Gemini models on Gemini, Gemini (Vertex) and Gemini (Antigravity). Every
   provider gets their names, so `@audioN` becomes its tag with any writer.
 
-- `quality`, `reasoning_effort`, `gemini_thinking_level`, `gemini_thinking_budget`, `enable_caching`, `timeout_seconds` and
-  `disable_thinking` stay in saved workflows, so that no value moves. `thinking` replaced the first three, and the node
-  decides the rest by itself.
+- `quality`, `reasoning_effort`, `gemini_thinking_level`, `gemini_thinking_budget`, `enable_caching` and `disable_thinking` stay
+  in saved workflows, so that no value moves, and are no longer read. `thinking` and `cache` replaced the first five.
+- An answer length of 4,096 in a workflow saved before 29 December 2026 was the old default and becomes the node's own value.
 
 ## Luna-GeminiImage
 
