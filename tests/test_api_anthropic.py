@@ -191,7 +191,7 @@ class AnthropicProviderTest(unittest.TestCase):
                 self.mod._send_anthropic("", "k", "claude-opus-5-5", [{"role": "user", "content": "U"}], 4096, [],
                                          120.0, "low", False)
 
-    def test_the_stream_may_be_silent_for_five_minutes(self):
+    def test_the_stream_may_be_silent_as_long_as_the_user_says(self):
         seen = {}
 
         def client(key, base, timeout=0.0, max_retries=2):
@@ -200,7 +200,7 @@ class AnthropicProviderTest(unittest.TestCase):
         with mock.patch.object(self.mod, "_anthropic_client", side_effect=client), self.quiet():
             self.mod._send_anthropic("", "k", "claude-opus-5-5", [{"role": "user", "content": "U"}], 4096, [],
                                      120.0, "xhigh", False)
-        self.assertEqual(seen["timeout"], 300.0)
+        self.assertEqual(seen["timeout"], 120.0)
 
     def test_a_refusal_raises_with_its_category(self):
         msg = _message([], stop="refusal", details=SimpleNamespace(category="cyber", explanation="no"))

@@ -109,16 +109,16 @@ class GrokTest(unittest.TestCase):
                 return seen, out.getvalue(), str(e)
         return seen, out.getvalue(), None
 
-    def test_every_level_gets_fifteen_minutes(self):
+    def test_the_waiting_time_is_the_callers(self):
         for eff in ("low", "medium", "high", "xhigh", "default"):
-            self.assertEqual(self._post("Grok (xAI)", "grok-4.7", eff, 120.0)[0], [900.0], eff)
-        self.assertEqual(self._post("Grok (xAI)", "grok-4.7", "low", 1200.0)[0], [1200.0])  # a caller may give more
-        self.assertEqual(self._post("OpenAI", "gpt-6-luna", "medium", 120.0)[0], [900.0])
+            self.assertEqual(self._post("Grok (xAI)", "grok-4.7", eff, 120.0)[0], [120.0], eff)
+        self.assertEqual(self._post("Grok (xAI)", "grok-4.7", "low", 1200.0)[0], [1200.0])
+        self.assertEqual(self._post("OpenAI", "gpt-6-luna", "medium", 60.0)[0], [60.0])
 
     def test_no_second_billed_call_after_a_timeout(self):
         seen, _, err = self._post("Grok (xAI)", "grok-4.7", "medium", 120.0, fail=True)
         self.assertEqual(len(seen), 1)
-        self.assertIn("900", err)
+        self.assertIn("120", err)
         self.assertEqual(len(self._post("Grok (xAI)", "grok-4.20-0309-reasoning", "low", 120.0, fail=True)[0]), 1)
         self.assertEqual(len(self._post("OpenAI", "gpt-6-luna", "none", 10.0, fail=True)[0]), 1)
 
@@ -181,7 +181,7 @@ class GrokTest(unittest.TestCase):
         for eff, sent in (("none", "low"), ("medium", "medium"), ("xhigh", "xhigh")):
             r = self._cli(msgs, effort=eff)
             self.assertEqual(r["cmd"][r["cmd"].index("--reasoning-effort") + 1], sent)
-            self.assertEqual(r["timeout"], 900.0)
+            self.assertEqual(r["timeout"], 10.0)
         r = self._cli(msgs, effort="default", timeout=1200.0)
         self.assertNotIn("--reasoning-effort", r["cmd"])
         self.assertEqual(r["timeout"], 1200.0)

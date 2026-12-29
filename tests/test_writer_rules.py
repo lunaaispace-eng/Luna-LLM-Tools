@@ -204,9 +204,12 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(f("Anthropic", "claude-opus-5-6", MAX, 4096), 64096)
         self.assertEqual(f("OpenAI", "gpt-4o", "", 4096), 4096)  # it does not think, and stops at 16,384
         self.assertEqual(f("Anthropic", "claude-haiku-4-5", "", 4096), 4096)
-        for provider in ("Gemini", "Gemini (Vertex)", "Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)",
-                         "Gemini (Antigravity)"):
+        for provider in ("Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)", "Gemini (Antigravity)"):
             self.assertIsNone(f(provider, "gemini-4-neon", H, 4096), provider)
+        for provider in ("Gemini", "Gemini (Vertex)"):  # Google counts the thinking too and stops at 65,536
+            self.assertEqual(f(provider, "gemini-4-carbon", M, 12000), 40000)
+            self.assertEqual(f(provider, "gemini-4-neon", H, 16384), 65536)
+        self.assertIsNone(f("Gemini", "gemma-4-31b-it", "", 16384))  # its own limit is not known here
         self.assertEqual(f("LM Studio", "q", "on", 4096), 4096)
         self.assertEqual(f("Custom", "q", "", 4096), 4096)
 
@@ -217,10 +220,13 @@ class RequestTests(unittest.TestCase):
         self.assertEqual([self.r.strata_budget("qwen4-35b", v) for v in (OFF, L, H, X)], [0, 2048, 4096, 8192])
         self.assertEqual(self.r.strata_budget("glimmer-ud-q4_k_xl", H), 0)
 
-    def test_waiting(self):
-        self.assertEqual(self.r.wait_seconds("OpenAI"), 900.0)
-        self.assertEqual(self.r.wait_seconds("Claude (Max)"), 900.0)
-        self.assertEqual(self.r.wait_seconds("Anthropic"), 300.0)  # it streams: seconds without a sign of life
+    def test_the_answer_length_when_nobody_set_one(self):
+        """The user, 2026-12-29: 16k on every API. Local models load with a small context and keep 4,096."""
+        a = self.r.answer_length
+        for provider in ("OpenAI", "Anthropic", "Gemini", "Gemini (Vertex)", "Grok (xAI)"):
+            self.assertEqual([a(provider, v) for v in (0, None, 12000, 4096)], [16384, 16384, 12000, 4096], provider)
+        for provider in ("Strata", "LM Studio", "Custom"):
+            self.assertEqual([a(provider, v) for v in (0, None, 12000)], [4096, 4096, 12000], provider)
 
     def test_cache(self):
         c = self.r.cache
@@ -266,8 +272,8 @@ class SentTests(unittest.TestCase):
         s = self.r.sent("OpenAI", "gpt-6.3-astra", "recommended")
         self.assertEqual(list(s), ["thinking", "note", "sampling", "reply_limit", "wait_seconds", "picture_mp", "cache",
                                    "summary"])
-        self.assertEqual(s, {"thinking": M, "note": "", "sampling": "the maker's own", "reply_limit": 32096,
-                             "wait_seconds": 900.0, "picture_mp": 2.0, "cache": "preset",
+        self.assertEqual(s, {"thinking": M, "note": "", "sampling": "the maker's own", "reply_limit": 44384,
+                             "wait_seconds": 120.0, "picture_mp": 2.0, "cache": "preset",
                              "summary": "Pictures up to 2 MP · preset kept 30 minutes · OpenAI's own sampling"})
 
     def test_sent_for_other_kinds(self):
@@ -282,6 +288,11 @@ class SentTests(unittest.TestCase):
         self.assertEqual((glimmer["thinking"], glimmer["sampling"], glimmer["reply_limit"]),
                          (H, "the model card's", 32096))
         self.assertEqual(s("Anthropic", "claude-sonnet-5-6", M, picture=0.5)["picture_mp"], 0.5)
+        for provider, model in (("Anthropic", "claude-sonnet-5-6"), ("OpenAI", "gpt-6-luna")):
+            off = s(provider, model, M, keep=False)
+            self.assertEqual(off["cache"], "off")
+            self.assertIn("nothing kept", off["summary"])
+        self.assertEqual(s("Gemini", "gemini-4-neon", M, keep=False)["cache"], "automatic")  # Google does it alone
 
 
 if __name__ == "__main__":

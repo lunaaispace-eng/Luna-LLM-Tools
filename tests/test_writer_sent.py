@@ -186,23 +186,42 @@ class SentTests(Base):
         self.assertNotEqual(one, other)
         self.assertIsNone(self.write("OpenAI", "gpt-6-luna")[0].header("x-grok-conv-id"))
 
-    def test_google_has_no_cache_of_ours_and_no_reply_limit(self):
+    def test_google_has_no_cache_of_ours(self):
         self.assertFalse(hasattr(self.mod, "_gemini_create_cached_content"))
         for model in ("gemini-4-neon", "gemini-3.1-pro-preview"):
-            config = self.write("Gemini", model, enable_caching=True)[0].config
-            self.assertIsNone(config.cached_content)
-            self.assertIsNone(config.max_output_tokens)
+            self.assertIsNone(self.write("Gemini", model, enable_caching=True)[0].config.cached_content)
 
-    def test_room_for_thinking(self):
-        self.assertEqual(self.write("OpenAI", "gpt-6.3-astra")[0].body["max_completion_tokens"], 32096)
-        self.assertEqual(self.write("Grok (xAI)", "grok-4.7", thinking="high")[0].body["max_completion_tokens"], 64096)
-        self.assertEqual(self.write("Anthropic", "claude-fable-5-2")[0].calls[0]["max_tokens"], 64096)
+    def test_the_cache_can_be_switched_off(self):
+        call = self.write("Anthropic", "claude-sonnet-5-6", cache="off")[0].calls[0]
+        self.assertNotIn("cache_control", json.dumps(call["system"]))
+        self.assertEqual(self.stats["sent"]["cache"], "off")
+        body = self.write("OpenAI", "gpt-6.3-astra", cache="off")[0].body
+        self.assertEqual(body["prompt_cache_options"], {"mode": "explicit"})  # left out, OpenAI writes everything
+        self.assertNotIn("prompt_cache_breakpoint", json.dumps(body))
+        self.assertEqual(self.stats["sent"]["cache"], "off")
 
-    def test_waiting_time(self):
-        self.assertEqual(self.write("OpenAI", "gpt-6.3-astra")[0].timeouts, [900.0])
-        self.assertEqual(self.write("Grok (xAI)", "grok-4.7")[0].timeouts, [900.0])
-        self.assertEqual(self.write("Anthropic", "claude-sonnet-5-6")[0].clients[0][0], 300.0)
-        self.assertEqual(self.write("Gemini", "gemini-4-neon")[0].options[0].timeout, 900000)
+    def test_the_answer_and_its_room_for_thinking(self):
+        def limit(provider, model, **kw):
+            rec = self.write(provider, model, **kw)[0]
+            return (rec.body.get("max_completion_tokens") or rec.body.get("max_tokens") if hasattr(rec, "requests")
+                    else rec.calls[0]["max_tokens"] if provider == "Anthropic" else rec.config.max_output_tokens)
+        self.assertEqual(limit("OpenAI", "gpt-6.3-astra"), 16384 + 28000)
+        self.assertEqual(limit("Grok (xAI)", "grok-4.7", thinking="high"), 16384 + 60000)
+        self.assertEqual(limit("Anthropic", "claude-fable-5-2"), 16384 + 60000)
+        self.assertEqual(limit("Gemini", "gemini-4-carbon"), 16384 + 28000)
+        self.assertEqual(limit("Gemini (Vertex)", "gemini-4-neon"), 65536)
+        self.assertEqual(limit("OpenAI", "gpt-6.3-astra", max_tokens=12000), 40000)
+        self.assertEqual(limit("Gemini", "gemini-4-carbon", max_tokens=12000), 40000)
+        self.assertEqual(limit("Custom", "m", server_url="http://127.0.0.1:9/v1"), 4096)
+
+    def test_waiting_time_is_the_user_s(self):
+        for seconds in (120, 60, 600):
+            kw = {} if seconds == 120 else {"timeout_seconds": seconds}
+            self.assertEqual(self.write("OpenAI", "gpt-6.3-astra", **kw)[0].timeouts, [float(seconds)])
+            self.assertEqual(self.write("Grok (xAI)", "grok-4.7", **kw)[0].timeouts, [float(seconds)])
+            self.assertEqual(self.write("Anthropic", "claude-sonnet-5-6", **kw)[0].clients[0][0], float(seconds))
+            self.assertEqual(self.write("Gemini", "gemini-4-neon", **kw)[0].options[0].timeout, seconds * 1000)
+            self.assertEqual(self.stats["sent"]["wait_seconds"], float(seconds))
 
     def test_a_late_answer_is_not_paid_twice(self):
         import anthropic
@@ -210,7 +229,7 @@ class SentTests(Base):
             http = Http(TimeoutError())
             self.write(provider, model, http=http, server_url="http://127.0.0.1:9/v1")
             self.assertEqual(len(http.requests), 1, provider)
-            self.assertIn("900", self.error)
+            self.assertIn("120", self.error)
         claude = Claude(anthropic.APITimeoutError(request=None))
         self.write("Anthropic", "claude-sonnet-5-6", claude=claude)
         self.assertEqual((len(claude.calls), claude.clients[0][1]), (1, 0))
@@ -272,7 +291,21 @@ class NodeTests(Base):
                 mock.patch.object(self.mod, "_resolve_api_key", return_value="k"), \
                 contextlib.redirect_stdout(io.StringIO()):
             out = self.mod.LLMPromptAPINode.execute(**{**args, **kw})
+        self.body = http.body
         return http.body["reasoning_effort"], out.ui["llm_stats"][0]
+
+    def test_a_workflow_from_before_the_cache_switch(self):
+        """4,096 was the default nobody chose; the old caching switch was off for the same reason."""
+        self.run_node(thinking="low")
+        self.assertEqual(self.body["max_completion_tokens"], 16384 + 28000)
+        self.assertIn("prompt_cache_breakpoint", json.dumps(self.body))
+        self.run_node(thinking="low", max_tokens=12000)
+        self.assertEqual(self.body["max_completion_tokens"], 40000)
+        self.run_node(thinking="low", cache="recommended")   # saved since: 4,096 is what the user typed
+        self.assertEqual(self.body["max_completion_tokens"], 4096 + 28000)
+        self.run_node(thinking="low", cache="off", max_tokens=0)
+        self.assertNotIn("prompt_cache_breakpoint", json.dumps(self.body))
+        self.assertEqual(self.body["max_completion_tokens"], 16384 + 28000)
 
     def test_thinking_wins_over_the_old_widgets(self):
         effort, stats = self.run_node(thinking="high", quality="fast", reasoning_effort="low")

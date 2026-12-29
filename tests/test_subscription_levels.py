@@ -46,7 +46,7 @@ class SubscriptionLevels(unittest.TestCase):
         for model, level in (("claude-sonnet-5-6", "medium"), ("claude-opus-5-6", "medium"), ("claude-fable-5-2", "high"),
                              ("claude-haiku-4-5", None)):
             cmd, seconds, log = self.run_cli("Claude (Max)", model)
-            self.assertEqual((self.after(cmd, "--effort"), seconds), (level, 900.0), model)
+            self.assertEqual((self.after(cmd, "--effort"), seconds), (level, 120.0), model)
             self.assertIn(f"thinking={level or 'no control'}", log)
         self.assertEqual(self.mod._run_stats()["tokens_in"], 4503, "kept tokens count as read")
 
@@ -54,14 +54,14 @@ class SubscriptionLevels(unittest.TestCase):
         for model, level in (("gpt-6-luna", "medium"), ("gpt-6.2-sol", "medium")):
             cmd, seconds, log = self.run_cli("Codex (ChatGPT)", model)
             self.assertIn(f'model_reasoning_effort="{level}"', cmd)
-            self.assertEqual(seconds, 900.0)
+            self.assertEqual(seconds, 120.0)
             self.assertIn(f"thinking={level}", log)
         self.assertIn('model_reasoning_effort="low"', self.run_cli("Codex (ChatGPT)", "gpt-6-luna", "off")[0])
 
     def test_supergrok(self):
         for thinking, level in (("recommended", "low"), ("off", "low"), ("xhigh", "xhigh")):
             cmd, seconds, log = self.run_cli("Grok (SuperGrok)", "grok-4.7", thinking)
-            self.assertEqual((self.after(cmd, "--reasoning-effort"), seconds), (level, 900.0))
+            self.assertEqual((self.after(cmd, "--reasoning-effort"), seconds), (level, 120.0))
             self.assertIn(f"thinking={level}", log)
 
     def test_antigravity(self):
@@ -75,7 +75,7 @@ class SubscriptionLevels(unittest.TestCase):
                                       ("gemini-3.8-flash-low", "high", "gemini-3.8-flash-high")):
             cmd, seconds, _ = self.run_cli("Gemini (Antigravity)", model, thinking)
             self.assertEqual(self.after(cmd, "--model"), slug)
-            self.assertEqual((self.after(cmd, "--print-timeout"), seconds), ("900s", 915.0))
+            self.assertEqual((self.after(cmd, "--print-timeout"), seconds), ("120s", 135.0))
 
     def test_the_built_in_names(self):
         names = {p: c["fallback_models"] for p, c in self.mod.PROVIDERS.items()}

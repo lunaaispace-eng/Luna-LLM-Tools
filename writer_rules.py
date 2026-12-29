@@ -211,6 +211,8 @@ def takes_sampling(provider: str, model: str) -> bool:
 _ROOM = {_H: 60000, _X: 60000, _MAX: 60000}   # thinking counts against the reply limit: OpenAI "at least 25,000", Anthropic 64,000
 _ROOM_ELSE = 28000
 _MOST = 128000
+_GOOGLE_MOST = 65536   # Google's own default and most for one answer, the thinking included
+_ANSWER, _ANSWER_LOCAL = 16384, 4096  # the user, 2026-12-29; local models load with a small context
 _STRATA_BUDGET = {_L: 2048, _H: 4096, _X: 8192}  # the user, 2026-12-12; Strata closes Qwen4's thinking there
 
 
@@ -219,12 +221,19 @@ def strata_budget(model: str, level: str, profile: dict | None = None) -> int:
     return 0 if _is_glimmer(model, profile) else _STRATA_BUDGET.get(level, 0)
 
 
+def answer_length(provider: str, chosen: int | None = None) -> int:
+    """The longest answer: what the user set, else this node's own value for the route. The thinking comes on top."""
+    return int(chosen or 0) or (_ANSWER_LOCAL if provider in _LOCAL else _ANSWER)
+
+
 def reply_limit(provider: str, model: str, level: str, reply: int, *, profile: dict | None = None) -> int | None:
     """The token limit that goes out: the reply plus room for the thinking. None = nothing is sent. Only the tokens
     that are written are billed."""
     reply = int(reply)
-    if provider in GOOGLE or provider in _CLIS:
-        return None  # Google: keep the default of 65,536. The programs have limits of their own.
+    if provider in _CLIS or (provider in GOOGLE and "gemma" in (model or "").lower()):
+        return None  # The programs have limits of their own, and Gemma's is not known here.
+    if provider in GOOGLE:
+        return min(reply + _ROOM.get(level, _ROOM_ELSE), _GOOGLE_MOST)
     if provider == "Strata":
         if _is_glimmer(model, profile):
             return reply + _ROOM_ELSE
@@ -236,10 +245,7 @@ def reply_limit(provider: str, model: str, level: str, reply: int, *, profile: d
     return max(min(reply + _ROOM.get(level, _ROOM_ELSE), _MOST), min(reply, _MOST))
 
 
-def wait_seconds(provider: str) -> float:
-    """How long a request may take. Google asks for at least 15 minutes. The Anthropic API streams, so there it is the
-    time without a sign of life."""
-    return 300.0 if provider == "Anthropic" else 900.0
+WAIT_SECONDS = 120.0  # without a sign of life (the user, 2026-12-29)
 
 
 def cache(provider: str, model: str) -> str:
@@ -317,10 +323,11 @@ def legacy_thinking(provider: str, model: str, saved: dict, *, by_hand: bool = F
     return _card_level(provider, model, quality)
 
 
-def sent(provider: str, model: str, chosen: str | None, *, reply: int = 4096, picture: float = 0.0,
+def sent(provider: str, model: str, chosen: str | None, *, reply: int = 0, picture: float = 0.0,
          own_sampling: bool = False, card: bool = False, profile: dict | None = None,
-         reasoning: dict | None = None) -> dict:
-    """Everything a request gets, in words the screens show as they are. card: the model card's sampling is known."""
+         reasoning: dict | None = None, keep: bool = True, wait: float = WAIT_SECONDS) -> dict:
+    """Everything a request gets, in words the screens show as they are. card: the model card's sampling is known.
+    keep: the user left the cache on."""
     have = thinking(provider, model, profile=profile, reasoning=reasoning)
     level, note = resolve(have, chosen)
     if note and provider in ("Grok (xAI)", "Grok (SuperGrok)") and level == _L:
@@ -328,12 +335,17 @@ def sent(provider: str, model: str, chosen: str | None, *, reply: int = 4096, pi
     own = own_sampling and takes_sampling(provider, model)
     sampling = "your own" if own else "the model card's" if card else "the maker's own"
     keeps, mp = cache(provider, model), picture_mp(picture)
+    if keeps == "preset" and not keep:
+        keeps = "off"
     maker = _MAKER.get(provider)
     words = [f"Pictures up to {mp:g} MP"]
     if keeps == "preset":
         words.append(f"preset kept {5 if provider == 'Anthropic' else 30} minutes")
+    elif keeps == "off":
+        words.append("nothing kept")
     words.append("your own sampling" if own else "the model card's sampling" if card else
                  f"{maker}'s own sampling" if maker else "the server's own sampling")
     return {"thinking": level or ("the maker's own" if have.options else "no control"), "note": note,
-            "sampling": sampling, "reply_limit": reply_limit(provider, model, level, reply, profile=profile),
-            "wait_seconds": wait_seconds(provider), "picture_mp": mp, "cache": keeps, "summary": " · ".join(words)}
+            "sampling": sampling,
+            "reply_limit": reply_limit(provider, model, level, answer_length(provider, reply), profile=profile),
+            "wait_seconds": float(wait), "picture_mp": mp, "cache": keeps, "summary": " · ".join(words)}

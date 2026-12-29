@@ -505,11 +505,6 @@ def _anthropic_effort(model: str, effort: str) -> str | None:
     return _effort_for("Anthropic", model, effort)
 
 
-def _wait(provider: str, timeout: float) -> float:
-    """A request gets at least the time its maker asks for; a caller may give more."""
-    return max(float(timeout or 0), rules.wait_seconds(provider))
-
-
 # Claude models by what else they take (claude-api skill, 2026-12): adaptive thinking with a readable summary on the 5
 # family, server-side refusal fallbacks ("default" routing) on the models the API offers them.
 _ANTHROPIC_ADAPTIVE_RE = re.compile(r"^claude-(fable|mythos|opus-[5-9]|sonnet-[5-9]|haiku-[5-9])")
@@ -1521,20 +1516,23 @@ def _limit_reply(provider: str, p: dict) -> None:
 _KEEP_FROM = 4000  # characters, about the 1,024 tokens below which OpenAI keeps nothing
 
 
-def _keep_the_preset(p: dict) -> None:
+def _keep_the_preset(p: dict, keep: bool = True) -> None:
     """OpenAI from gpt-5.6 on bills 1.25 times the input price for everything it writes to its cache, and left alone it
-    writes the whole request, pictures included. Only the preset is ever used again, so only that is marked."""
+    writes the whole request, pictures included. Only the preset is ever used again, so only that is marked. keep False
+    (the cache switch): nothing is marked, so nothing is written."""
     if rules.cache("OpenAI", str(p.get("model", ""))) != "preset":
         return
     p["prompt_cache_options"] = {"mode": "explicit"}
+    if not keep:
+        return
     p["messages"] = [
         {**m, "content": [{"type": "text", "text": m["content"], "prompt_cache_breakpoint": {"mode": "explicit"}}]}
         if m.get("role") == "system" and isinstance(m.get("content"), str) and len(m["content"]) >= _KEEP_FROM else m
         for m in p.get("messages") or []]
 
 
-def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
-    """Strip / rename parameters the provider rejects.
+def _sanitize_payload_for_provider(provider: str, payload: dict, keep: bool = True) -> dict:
+    """Strip / rename parameters the provider rejects. keep: the preset may go into OpenAI's cache.
 
     Returns a NEW dict — does not mutate input.
     """
@@ -1591,7 +1589,7 @@ def _sanitize_payload_for_provider(provider: str, payload: dict) -> dict:
         # 'max_completion_tokens' instead."
         _limit_reply(provider, p)
         _m = str(p.get("model", "")).lower()
-        _keep_the_preset(p)
+        _keep_the_preset(p, keep)
         # GPT-6 (probed 2026-10-04): gpt-6-sol and gpt-6-luna follow the 5.6
         # rules below. gpt-6-astra and gpt-6.1-sol have NO "none" effort —
         # "Supported values are: 'low', 'medium', 'high', and 'xhigh'." —
@@ -1792,7 +1790,6 @@ def _send_gemini_native(
     if vertex and video is not None:  # _video_route sends frames instead; this is the last guard
         raise RuntimeError("Gemini (Vertex) has no Files API: send the video as sampled_frames.")
 
-    timeout = _wait("Gemini", timeout)
     # Vertex: the SDK's express client, key only (project + key together is refused by the SDK).
     client = genai.Client(api_key=api_key, vertexai=True if vertex else None,
                           http_options=types.HttpOptions(timeout=int(timeout * 1000)))
@@ -1861,7 +1858,8 @@ def _send_gemini_native(
         config_kwargs["top_p"] = float(sampling["top_p"])
     if sampling.get("top_k", 0):
         config_kwargs["top_k"] = int(sampling["top_k"])
-    # No max_output_tokens: it would count the thinking too, and Google asks to keep its default of 65,536.
+    if sampling.get("max_tokens"):  # the answer and its room for the thinking (rules.reply_limit)
+        config_kwargs["max_output_tokens"] = int(sampling["max_tokens"])
     if stop_sequences:
         config_kwargs["stop_sequences"] = list(stop_sequences)
     if output_format == "json":
@@ -2024,6 +2022,7 @@ def _send_chat_completion(
     extra_body: dict | None = None,
     response_format_override: dict | None = None,
     reasoning_effort: str = "default",
+    keep: bool = True,
 ) -> str:
     """POST to /v1/chat/completions with per-provider sanitization + retry.
 
@@ -2071,9 +2070,8 @@ def _send_chat_completion(
             payload[k] = v
 
     # Per-provider sanitization
-    payload = _sanitize_payload_for_provider(provider, payload)
+    payload = _sanitize_payload_for_provider(provider, payload, keep)
 
-    timeout = _wait(provider, timeout)
     body = json.dumps(payload).encode("utf-8")
 
     headers = {"Content-Type": "application/json"}
@@ -2275,7 +2273,6 @@ def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict
         raise RuntimeError(f"Invalid model: {model!r}. Pick a real model from the dropdown.")
     req = _anthropic_request(model, messages, max_tokens, stop_sequences, reasoning_effort, enable_caching)
     effort = (req.get("output_config") or {}).get("effort")
-    timeout = _wait("Anthropic", timeout)  # between two events of the stream, not for the whole reply
     # The SDK would also send a request again that ran out of time, and Anthropic would bill both. A busy API is
     # asked again here.
     client = _anthropic_client(api_key, base_url, timeout=timeout, max_retries=0)  # a clear error without the SDK
@@ -2550,7 +2547,7 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
         if effort:
             cmd += ["--effort", effort]
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=_wait("Claude (Max)", timeout), env=env)
+        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout, env=env)
     result = None
     for ln in p.stdout.splitlines():
         try:
@@ -2644,7 +2641,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
             cmd += ["-i", str(ip)]
         cmd.append("-")  # prompt from stdin
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=_wait("Codex (ChatGPT)", timeout), env=env)
+        p = _cli_run(cmd, input_text=prompt, cwd=wd, timeout=timeout, env=env)
         answer = out.read_text(encoding="utf-8").strip() if out.is_file() else ""
     if not answer:
         raise RuntimeError(f"Codex CLI returned nothing (exit {p.returncode}): "
@@ -2692,7 +2689,6 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
     env = {k: v for k, v in os.environ.items() if k not in ("XAI_API_KEY", "GROK_API_KEY")}
     env.update(_GROK_CLI_ENV)
     effort = _effort_for("Grok (SuperGrok)", model, reasoning_effort)
-    timeout = _wait("Grok (SuperGrok)", timeout)
     with _cli_workdir() as wd:
         agent = Path(wd) / "writer.md"
         # ${{ }} and ${% %} are the CLI's own template marks in an agent file.
@@ -2791,7 +2787,6 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
     system, texts, pictures = _cli_parts(messages)
     text = "\n\n".join(t for t in texts if t)
     slug = _agy_slug(model, reasoning_effort)
-    timeout = _wait("Gemini (Antigravity)", timeout)
     with _cli_workdir() as wd, _cli_workdir() as home:
         # The files sit apart from the text, so a labelled image is named with its label.
         names = []
@@ -3488,7 +3483,7 @@ def write_prompt_api(
     images_b64: list[str] | None = None,
     output_format: str = "text",
     split_output: bool = True,
-    max_tokens: int = 4096,
+    max_tokens: int = 0,
     temperature: float = 0.7,
     top_p: float = 0.9,
     top_k: int = 0,
@@ -3520,6 +3515,7 @@ def write_prompt_api(
     labelled_images: list[tuple[str, str]] | None = None,
     reviewed_system_prompt: str | None = None,
     thinking: str | None = None,
+    cache: str = "recommended",
 ) -> tuple[str, str, str]:
     """The Luna-LLMPromptAPI writer: build the messages, call the provider, clean and split.
 
@@ -3543,6 +3539,9 @@ def write_prompt_api(
     each right after its label where the route allows text between images, else with the
     labels listed in attach order. thinking: "recommended" or a level of writer_rules.LEVELS, over
     quality, reasoning_effort and gemini_thinking_level; None leaves those three in charge.
+    max_tokens: the longest answer, without the thinking; 0 is this node's own value for the route
+    (writer_rules.answer_length). timeout_seconds: how long nothing may arrive. cache: "off" keeps the preset out of
+    Claude's and OpenAI's cache; enable_caching is accepted and unused.
     What goes out is in _run_stats()["sent"], in the words the screens show.
     """
     _run_stats().clear()
@@ -3592,8 +3591,10 @@ def write_prompt_api(
         # min_p / repetition_penalty: only LM Studio and Strata take them, so only their senders read them.
         min_p = card.get("min_p", min_p)
         repeat_penalty = card.get("repetition_penalty", repeat_penalty)
-    sent = rules.sent(provider, model_name, chosen, reply=int(max_tokens), own_sampling=own, card=bool(card),
-                      profile=profile, reasoning=_lm_reasoning(lm_record))
+    keep, timeout = cache != "off", float(timeout_seconds or rules.WAIT_SECONDS)
+    max_tokens = rules.answer_length(provider, max_tokens)
+    sent = rules.sent(provider, model_name, chosen, reply=max_tokens, own_sampling=own, card=bool(card),
+                      profile=profile, reasoning=_lm_reasoning(lm_record), keep=keep, wait=timeout)
     if not level and have.options:
         sent["thinking"] = "the maker's own"
     _note_run(sent=sent, level=sent["thinking"], quality=(quality or "custom").lower())
@@ -3760,7 +3761,7 @@ def write_prompt_api(
         messages.append({"role": "user", "content": final_user_prompt})
 
     # Build sampling dict
-    sampling: dict[str, Any] = {"max_tokens": int(max_tokens), "seed": int(seed)}
+    sampling: dict[str, Any] = {"max_tokens": max_tokens, "seed": int(seed)}
     local_sampling: dict[str, Any] = {}
     if card or own:
         sampling.update(temperature=float(temperature), top_p=float(top_p), top_k=int(top_k),
@@ -3779,27 +3780,27 @@ def write_prompt_api(
     if _cli in ("claude_cli", "codex_cli", "grok_cli"):
         _send = {"claude_cli": _send_claude_cli, "codex_cli": _send_codex_cli,
                  "grok_cli": _send_grok_cli}[_cli]
-        raw = _send(model_name, messages, float(timeout_seconds), reasoning_effort)
+        raw = _send(model_name, messages, timeout, reasoning_effort)
     elif _cli == "agy_cli":
-        raw = _send_agy_cli(model_name, messages, float(timeout_seconds), reasoning_effort,
+        raw = _send_agy_cli(model_name, messages, timeout, reasoning_effort,
                             audio=[(b, "wav") if isinstance(b, bytes) else (b[1], "wav", b[0])
                                    for b in audio_clips])
     elif _cli == "anthropic":
         raw = _send_anthropic(
             base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
-            max_tokens=int(max_tokens), stop_sequences=stops, timeout=float(timeout_seconds),
-            reasoning_effort=reasoning_effort, enable_caching=rules.cache(provider, model_name) == "preset")
+            max_tokens=max_tokens, stop_sequences=stops, timeout=timeout,
+            reasoning_effort=reasoning_effort, enable_caching=keep and rules.cache(provider, model_name) == "preset")
     elif _cli == "lmstudio":
         raw = _send_lmstudio(
             base_url=base_url, api_key=resolved_key, model=model_name, messages=messages,
             sampling={**sampling, **local_sampling},
-            timeout=float(timeout_seconds), reasoning_effort=reasoning_effort,
+            timeout=timeout, reasoning_effort=reasoning_effort,
             context_length=int(context_length), unload_after_run=bool(unload_after_run))
     elif _cli == "strata":
         raw = _send_strata(
             base_url=base_url, model=model_name, messages=messages,
             sampling={**sampling, **local_sampling},
-            output_format=output_format, stop_sequences=stops, timeout=float(timeout_seconds),
+            output_format=output_format, stop_sequences=stops, timeout=timeout,
             reasoning_effort=reasoning_effort, unload_after_run=bool(unload_after_run))
     elif cfg.get("native_protocol") == "gemini":
         # Google keeps the start of a prompt by itself, on both routes.
@@ -3808,12 +3809,12 @@ def write_prompt_api(
             api_key=resolved_key,
             model=model_name,
             messages=messages,
-            sampling=sampling,
+            sampling={**sampling, "max_tokens": sent["reply_limit"]},
             output_format=output_format,
             stop_sequences=stops,
             thinking_budget=gemini_thinking_budget,
             thinking_level=gemini_thinking_level,
-            timeout=float(timeout_seconds),
+            timeout=timeout,
             video=video if native_video else None,
             video_fps=gemini_video_fps,
             include_thoughts=thinking is not None or (quality or "custom").lower() != "custom",
@@ -3830,10 +3831,11 @@ def write_prompt_api(
             sampling=sampling,
             output_format=output_format,
             stop_sequences=stops,
-            timeout=float(timeout_seconds),
+            timeout=timeout,
             extra_body=None,
             response_format_override=grok_pair_schema,
             reasoning_effort=reasoning_effort,
+            keep=keep,
         )
 
     if grok_pair_schema:
@@ -3954,8 +3956,10 @@ class LLMPromptAPINode(io.ComfyNode):
                                tooltip="text = plain prompt paragraph. json = forced JSON output. list = numbered multi-scene list (for LTX video tracks)."),
                 io.Boolean.Input("split_output", default=True,
                                  tooltip="ON puts the negative on the negative output, but only with a preset that writes one (Prompt Architect (Negative), MOSS, SDXL, Pony, Illustrious). Any other preset gives an empty negative either way."),
-                io.Int.Input("max_tokens", default=4096, min=64, max=32000,
-                             tooltip="Ceiling on the reply length, not a target — the model stops when it is done. Rough sizes: an H3 prompt at 350-500 words is ~800-1200 tokens; a Vision Reader block is ~150 per image. 4096 covers both with room to spare. Raise it only for long multi-scene lists. Too LOW is the dangerous direction — the reply is cut off mid-sentence. Anthropic: thinking tokens count against the limit, so the node adds room for them by effort (8k at low up to 48k at xhigh); only tokens produced are billed."),
+                io.Int.Input("max_tokens", default=0, min=0, max=128000,
+                             tooltip="The longest answer, in tokens. 0 = the node's own value: 16,384 on an API, 4,096 on a local "
+                                     "server. A video prompt is about 1,700, a plan about 235 per scene. The thinking gets its "
+                                     "own room on top. Only what is written is billed. The subscriptions do not read it."),
                 io.Int.Input("seed", default=0, min=0, max=2**32 - 1,
                              tooltip="Random seed. 0 = non-deterministic (the provider picks). Cloud APIs treat this as best-effort. control after generate: fixed = the node keeps its last prompt while nothing else changes (no new API call); randomize = a new prompt every run."),
 
@@ -3980,8 +3984,9 @@ class LLMPromptAPINode(io.ComfyNode):
                                  tooltip="No longer read: the node keeps the preset where that pays (OpenAI, Claude), Google and xAI do it by themselves."),
                 io.Boolean.Input("disable_thinking", default=True, advanced=True,
                                  tooltip="Strips any <think> reasoning from the OUTPUT as a safety net. For Gemini, set the thinking budget/level to 0/None to disable at the source."),
-                io.Int.Input("timeout_seconds", default=120, min=5, max=600, advanced=True,
-                             tooltip="No longer needed: every request may take 15 minutes. A higher value from another pack still counts."),
+                io.Int.Input("timeout_seconds", default=120, min=5, max=3600, advanced=True,
+                             tooltip="How many seconds may pass without anything arriving. A model that thinks or writes is never "
+                                     "cut off, however long it takes."),
                 io.Float.Input("vision_mp", default=2.0, min=0.0, max=8.0, step=0.1, advanced=True,
                                tooltip="The size of every picture that is sent, in megapixels. 2 is the most for any model, and 0 means 2. A smaller value saves tokens."),
                 io.Combo.Input("validate", options=["off", "h3"], default="off", advanced=True,
@@ -4057,7 +4062,12 @@ class LLMPromptAPINode(io.ComfyNode):
                                tooltip="How long the model thinks before it writes: the quality cards set it. recommended = the "
                                        "level the model's maker recommends. A level the model does not have "
                                        "becomes the nearest, and the node says so. More thinking takes longer and costs "
-                                       "more. Everything else is set for the model by itself."),
+                                       "more."),
+                # Added last (2026-12-29); enable_caching, which was stored as off in every workflow, is no longer read.
+                io.Combo.Input("cache", options=[rules.RECOMMENDED, "off"], default=rules.RECOMMENDED, optional=True,
+                               tooltip="Claude's API and OpenAI only. recommended = the preset stays with the maker, 5 minutes "
+                                       "at Claude and 30 at OpenAI, and the next run pays a fraction for it. off = nothing is "
+                                       "kept. Google, xAI and the subscriptions do it by themselves."),
             ],
             outputs=[
                 io.String.Output("positive", display_name="positive"),
@@ -4141,7 +4151,10 @@ class LLMPromptAPINode(io.ComfyNode):
         refs=None,
         reviewed_system_prompt: str | None = None,
         thinking: str | None = None,
+        cache: str | None = None,
     ):
+        if cache is None and max_tokens == 4096:  # saved before 2026-12-29: the old default, nobody's choice
+            max_tokens = 0
         if thinking is None:  # a prompt saved before the Thinking input
             saved = {"reasoning_effort": reasoning_effort, "gemini_thinking_level": gemini_thinking_level}
             if quality is not None:
@@ -4232,7 +4245,7 @@ class LLMPromptAPINode(io.ComfyNode):
             server_url=server_url, validate=validate, frames=frames,
             video=video if native_video else None, video_input_mode=video_input_mode,
             video_sample_frames=video_sample_frames, gemini_video_fps=gemini_video_fps,
-            thinking=thinking, min_p=min_p, repeat_penalty=repeat_penalty,
+            thinking=thinking, cache=cache or rules.RECOMMENDED, min_p=min_p, repeat_penalty=repeat_penalty,
             context_length=context_length, unload_after_run=unload_after_run, audio=send_audio,
             asset_brief=naming["brief"] if naming["brief"] is not None else _refs_brief(asset_brief, refs),
             labelled_images=labelled_images, reviewed_system_prompt=reviewed_system_prompt,

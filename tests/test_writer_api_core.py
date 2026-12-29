@@ -255,9 +255,10 @@ class WriterApiCoreTest(unittest.TestCase):
                 self.assertEqual(kw, dict(
                     provider=provider, base_url=base, api_key="k", model="m-1",
                     sampling={**({"temperature": 0.7, "top_p": 0.9, "top_k": 0, "presence_penalty": 0.0,
-                                  "frequency_penalty": 0.0} if own else {}), "max_tokens": 4096, "seed": 7},
+                                  "frequency_penalty": 0.0} if own else {}),
+                              "max_tokens": 4096 if provider == "Custom" else 16384, "seed": 7},
                     output_format="text", stop_sequences=["END", "---"], timeout=120.0,
-                    extra_body=None, response_format_override=None, reasoning_effort=effort))
+                    extra_body=None, response_format_override=None, reasoning_effort=effort, keep=True))
 
     def test_grok_pair_schema(self):
         reply = json.dumps({"positive": "P", "negative": "N"})
@@ -286,7 +287,7 @@ class WriterApiCoreTest(unittest.TestCase):
         self.assertEqual(kw, dict(
             base_url="https://generativelanguage.googleapis.com/v1beta", api_key="k",
             model="gemini-3.6-flash",
-            sampling={"max_tokens": 4096, "seed": 0},  # Google ignores values set by hand
+            sampling={"max_tokens": 65536, "seed": 0},  # Google ignores values set by hand
             output_format="text", stop_sequences=[], thinking_budget=5, thinking_level="high",
             timeout=120.0, video=None, video_fps=2.0,
             include_thoughts=True, audio=[], vertex=False))
@@ -385,7 +386,7 @@ class WriterApiCoreTest(unittest.TestCase):
             "auto_settings", "reasoning_effort", "server_url", "validate", "frames", "video",
             "video_input_mode", "video_sample_frames", "gemini_video_fps", "quality",
             "min_p", "repeat_penalty", "context_length", "unload_after_run", "audio", "asset_brief",
-            "labelled_images", "reviewed_system_prompt", "thinking"])
+            "labelled_images", "reviewed_system_prompt", "thinking", "cache"])
         self.assertTrue(all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values()))
         schema = self._schema()
         widgets = {i.id: getattr(i, "default", None) for i in schema.inputs}
@@ -410,12 +411,15 @@ class WriterApiCoreTest(unittest.TestCase):
             "disable_thinking", "timeout_seconds", "vision_mp", "validate", "auto_settings",
             "reasoning_effort", "style", "context", "width", "height", "image", "video", "audio",
             "frames", "video_input_mode", "video_sample_frames", "gemini_video_fps", "quality",
-            "min_p", "repeat_penalty", "context_length", "unload_after_run", "asset_brief", "refs", "thinking"])
-        level = schema.inputs[-1]
+            "min_p", "repeat_penalty", "context_length", "unload_after_run", "asset_brief", "refs", "thinking",
+            "cache"])
+        cache = schema.inputs[-1]
+        self.assertEqual((cache.default, cache.optional, cache.options), ("recommended", True, ["recommended", "off"]))
+        level = schema.inputs[-2]
         self.assertEqual((level.default, level.optional), ("recommended", True))
         self.assertEqual(level.options, ["recommended", "off", "on", "minimal", "low", "medium", "high", "xhigh",
                                          "max", "ultra"])
-        refs = schema.inputs[-2]
+        refs = schema.inputs[-3]
         self.assertTrue(refs.optional)
         self.assertEqual(refs.get_io_type(), "LUNA_H3_REFS")
 
