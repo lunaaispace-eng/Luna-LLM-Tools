@@ -854,7 +854,9 @@ after the run; one you or Luna Bridge loaded stays.<br>
 It never downloads: a profile that lacks files is refused.<br>
 <b>Audio</b> works with the Gemini models, on Google's routes and Antigravity.<br><br>
 <b>⚙</b> opens the settings the chosen model has. The timeout there counts the seconds without a sign of life: a model that
-thinks or writes is never cut off.
+thinks or writes is never cut off.<br>
+<b>Save as default</b> in ⚙: new nodes start with this model and these settings, and picking the model brings them.
+Saved workflows stay as they are.<br>
 <b>✎ idea</b> opens a large editor (Ctrl+Enter saves, Esc cancels).`;
 
 function openEditor(node) {

@@ -98,7 +98,7 @@ const CSS = (C) => `
 .llmp-from{margin:0}.llmp-from:empty,.llmp-with>.llmp-ch:empty{display:none}
 .llmp-f{border-top:1px solid ${C.border};padding:8px 14px;display:flex;justify-content:space-between;color:${C.muted};font-size:12.5px}
 .llmp-f span{cursor:pointer}.llmp-f span:hover{color:${C.accent}}
-.llmp-f .still,.llmp-f .still:hover{cursor:default;color:${C.muted}}
+.llmp-f [data-act=default]{line-height:1.2}.llmp-f .still,.llmp-f .still:hover{cursor:default;color:${C.muted}}
 `;
 
 let _panel = null;   // { el, node, cleanup }

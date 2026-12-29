@@ -271,6 +271,14 @@ Like the local node, the API node shows a compact face; every other setting live
   [What each model gets](#what-each-model-gets).
 - **⚙** shows the settings the chosen model has, and no others: every level, the cache, the answer length and the timeout.
   They start on the right value for that model and can be changed. The sampling sliders belong to local servers.
+- **Save as default** (at the bottom of ⚙) saves the provider, the model and the settings as they are now:
+  - A new node starts with what was saved last. Your idea, the seed and the system prompt are not saved.
+  - A model you pick by hand, on any node, brings the settings saved for it: thinking, sampling, cache, answer length, timeout, context
+    and unload. Format, split, check, stop words and the picture and video settings stay as they are on the node.
+  - A model with nothing saved gets the node's own values in place of what the last model's default brought.
+  - Workflows, copies and imported prompts open as they were saved.
+  - **forget** deletes what was saved for the chosen model. **✓ default** means that new nodes start exactly like this one.
+  - The file is `ComfyUI/user/default/luna_llm_api_defaults.json`. It holds no keys.
 - **Last run**: time, tokens, how much came from the maker's cache, the model that actually answered, and **view thinking**
   when the provider returns its reasoning.
 - **✎ idea** opens a large editor; **ⓘ** shows a short help.
@@ -834,6 +842,7 @@ The parser accepts:
 | `writer_rules.py` | What each model gets: thinking levels, sampling, cache, reply room, waiting time, picture size. |
 | `web/llm_prompt_api_face.js` | API node face: provider buttons, model card, quality cards, last run, ⓘ / ⚙, idea editor; loads old saved API nodes with their values in the right settings. |
 | `web/llm_prompt_panel.mjs` | The ⚙ settings panel of both nodes. |
+| `web/llm_prompt_api_defaults.mjs` | The rules of "Save as default": what is saved, what a new node gets, what a picked model changes. |
 | `web/llm_prompt_compat.js` | Loads workflows saved with older GGUF node layouts with their values in the right settings. |
 | `web/llm_prompt_advanced.js` | Retired (kept empty so an old cached copy does nothing). |
 | `web/llm_prompt_presets.js` | Model-family sampler autofill and callback self-healing. |
