@@ -134,10 +134,11 @@ class GrokTest(unittest.TestCase):
         def fake_run(cmd, *, input_text, cwd, timeout, env=None):
             seen.update(cmd=cmd, timeout=timeout, env=env,
                         files={p.name: p.read_bytes().decode("utf-8") for p in pathlib.Path(cwd).iterdir()})
-            return types.SimpleNamespace(stdout=json.dumps(payload or {
-                "text": "ANSWER", "stopReason": "end_turn", "thought": "hm", "usage": {
-                    "input_tokens": 400, "cache_read_input_tokens": 87, "output_tokens": 130, "reasoning_tokens": 100,
-                }}), stderr="", returncode=0)
+            events = payload if payload is not None else [
+                {"type": "available_commands", "tools": []}, {"type": "thought", "data": "h"}, {"type": "thought", "data": "m"},
+                {"type": "text", "data": "ANS"}, {"type": "text", "data": "WER"}, {"type": "end", "stopReason": "end_turn", "usage": {
+                    "input_tokens": 400, "cache_read_input_tokens": 87, "output_tokens": 130, "reasoning_tokens": 100}}]
+            return types.SimpleNamespace(stdout="\n".join(json.dumps(e) for e in events), stderr="", returncode=0)
         with mock.patch.object(self.mod, "_cli_run", fake_run), \
                 mock.patch.object(self.mod, "_cli_exe", lambda *a: "grok"), \
                 mock.patch.object(self.mod, "_cli_workdir", lambda: tempfile.TemporaryDirectory()), \
@@ -189,6 +190,8 @@ class GrokTest(unittest.TestCase):
         s = r["stats"]
         self.assertNotIn("served", s)
         self.assertEqual((s["tokens_in"], s["tokens_out"], s["reasoning_tokens"], s["reasoning"]), (487, 30, 100, "hm"))
+        self.assertEqual(s["tokens_cached"], 87)
+        self.assertEqual(r["cmd"][r["cmd"].index("--output-format") + 1], "streaming-json")
 
     def test_cli_level_the_model_has(self):
         self.assertEqual(self.mod._request_quality_settings("Grok (SuperGrok)", "grok-4.5", "ultra"),
@@ -199,12 +202,15 @@ class GrokTest(unittest.TestCase):
     def test_cli_errors_are_readable(self):
         msgs = [{"role": "user", "content": "U"}]
         with self.assertRaisesRegex(RuntimeError, "Not logged in"):
-            self._cli(msgs, payload={"type": "error", "message": "Not logged in"})
-        with self.assertRaisesRegex(RuntimeError, "no JSON"):
+            self._cli(msgs, payload=[{"type": "error", "message": "Not logged in"}])
+        with self.assertRaisesRegex(RuntimeError, "no answer"):
             self._cli(msgs, payload=[1])
         with self.assertRaisesRegex(RuntimeError, "max_turn_requests"):
-            self._cli(msgs, payload={"text": "", "stopReason": "max_turn_requests"})
-        self.assertEqual(self._cli(msgs, payload={"text": "ANSWER", "usage": "odd"})["answer"], "ANSWER")
+            self._cli(msgs, payload=[{"type": "end", "stopReason": "max_turn_requests"}])
+        said = {"type": "text", "data": "ANSWER"}
+        self.assertEqual(self._cli(msgs, payload=[said, {"type": "end", "usage": "odd"}])["answer"], "ANSWER")
+        with self.assertRaisesRegex(RuntimeError, "no answer"):  # it ended before the end: half a text is no answer
+            self._cli(msgs, payload=[said])
 
     def test_cli_timeout_ends_the_children_and_says_so(self):
         import sys
@@ -213,7 +219,7 @@ class GrokTest(unittest.TestCase):
         parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
         t0 = time.perf_counter()
         with self.mod._cli_workdir() as wd:
-            with self.assertRaisesRegex(RuntimeError, "did not answer within 2s"):
+            with self.assertRaisesRegex(RuntimeError, "sent nothing for 2 s"):
                 self.mod._cli_run([sys.executable, "-c", parent], input_text=None, cwd=wd, timeout=2)
         self.assertLess(time.perf_counter() - t0, 12)
         self.assertFalse(pathlib.Path(wd).exists())
@@ -235,7 +241,7 @@ class GrokTest(unittest.TestCase):
 
     def test_cli_template_marks_and_missing_usage(self):
         r = self._cli([{"role": "system", "content": "a ${{ x }} {{ y }} ${% z %}"}, {"role": "user", "content": "U"}],
-                      payload={"text": "ANSWER"})
+                      payload=[{"type": "text", "data": "ANSWER"}, {"type": "end"}])
         self.assertIn("a $ {{ x }} {{ y }} $ {% z %}", r["files"]["writer.md"])
         self.assertNotIn("tokens_in", r["stats"])
 

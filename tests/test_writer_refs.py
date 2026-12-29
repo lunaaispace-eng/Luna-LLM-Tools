@@ -283,9 +283,9 @@ class GeminiRouteTest(_Base, unittest.TestCase):
             def __init__(self, **kw):
                 self.models = self
 
-            def generate_content(self, model, contents, config):
+            def generate_content_stream(self, model, contents, config):
                 seen["contents"] = contents
-                return _Resp()
+                return [_Resp()]
 
             def close(self):
                 pass

@@ -26,7 +26,7 @@ class FakeLMStudio:
         self.models = models
         self.answer = answer
 
-    def __call__(self, base_url, path, api_key, body=None, timeout=5.0):
+    def __call__(self, base_url, path, api_key, body=None, timeout=5.0, stream=False):
         self.calls.append((path, body))
         if path == "/api/v1/models":
             return {"models": self.models}
@@ -167,7 +167,7 @@ class Down:
         self.up = False
         self.inner = FakeLMStudio()
 
-    def __call__(self, base_url, path, api_key, body=None, timeout=5.0):
+    def __call__(self, base_url, path, api_key, body=None, timeout=5.0, stream=False):
         if not self.up:
             raise RuntimeError(f"LM Studio's server does not answer at {base_url}")
         return self.inner(base_url, path, api_key, body, timeout)

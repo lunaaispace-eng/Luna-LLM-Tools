@@ -104,7 +104,7 @@ class PictureLimitTest(unittest.TestCase):
         def run(cmd, *, input_text, cwd, timeout, env=None):
             blocks = json.loads(pathlib.Path(cmd[cmd.index("--prompt-file") + 1]).read_text(encoding="utf-8"))
             got["pictures"] = [b["data"] for b in blocks if b["type"] == "image"]
-            return types.SimpleNamespace(stdout=json.dumps({"text": "A", "usage": {}}), stderr="", returncode=0)
+            return types.SimpleNamespace(stdout='{"type": "text", "data": "A"}\n{"type": "end", "usage": {}}', stderr="", returncode=0)
         msgs = [{"role": "user", "content": self.api._build_multimodal_user_content("x", [_png(1080, 1440)])}]
         with mock.patch.object(self.api, "_cli_run", run), mock.patch.object(self.api, "_cli_exe", return_value="grok"), \
                 contextlib.redirect_stdout(io.StringIO()):

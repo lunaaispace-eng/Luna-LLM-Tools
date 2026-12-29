@@ -23,6 +23,7 @@ Design principles:
 from __future__ import annotations
 
 import atexit
+import contextlib
 import functools
 import hashlib
 import http.client
@@ -730,9 +731,28 @@ def _lmstudio_base(base_url: str) -> str:
     return base[:-3] if base.endswith("/v1") else base
 
 
+def _read_lmstudio_stream(resp) -> dict:
+    """LM Studio's own events. The last one, chat.end, carries the whole reply (its docs, Streaming events)."""
+    failed = ""
+    for text in _sse(resp):
+        try:
+            event = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") == "chat.end":
+            return event.get("result") or {}
+        if event.get("type") == "error":
+            why = event.get("error") or {}
+            failed = str(why.get("message") if isinstance(why, dict) else why)
+    raise RuntimeError(f"LM Studio: {failed}" if failed else "The answer from LM Studio broke off in the middle.")
+
+
 def _lmstudio_request(base_url: str, path: str, api_key: str | None, body: dict | None = None,
-                      timeout: float = 5.0) -> dict:
+                      timeout: float = 5.0, stream: bool = False) -> dict:
+    """stream: the reply comes while it is written, and the timeout counts from one event to the next."""
     url = _lmstudio_base(base_url) + path
+    if stream:
+        body = {**(body or {}), "stream": True}
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
                                  method="POST" if body is not None else "GET")
     req.add_header("Content-Type", "application/json")
@@ -740,6 +760,8 @@ def _lmstudio_request(base_url: str, path: str, api_key: str | None, body: dict 
         req.add_header("Authorization", f"Bearer {api_key}")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if stream and _is_stream(resp):
+                return _read_lmstudio_stream(resp)
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
@@ -748,6 +770,8 @@ def _lmstudio_request(base_url: str, path: str, api_key: str | None, body: dict 
             msg = ""
         raise RuntimeError(f"LM Studio HTTP {e.code} on {path}: {msg or e.reason}") from None
     except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+        if stream and isinstance(e, TimeoutError):
+            raise _late("LM Studio", timeout) from None
         raise RuntimeError(
             f"LM Studio's server does not answer at {_lmstudio_base(base_url)} ({getattr(e, 'reason', e)}). "
             f"Start it in LM Studio (Developer > Start server) or run `lms server start`.") from None
@@ -1750,6 +1774,30 @@ def _convert_messages_to_gemini(messages: list[dict]) -> tuple[dict | None, list
     return system_instruction, contents
 
 
+_GOOGLE_UPLOAD_SECONDS = 900.0  # for a video to go up and be read by Google, before the model is asked
+
+
+def _is_late(e: BaseException) -> bool:
+    """Nothing arrived in time, whatever the HTTP library in use calls it."""
+    return isinstance(e, TimeoutError) or type(e).__name__ in ("ReadTimeout", "ConnectTimeout", "TimeoutException",
+                                                                 "APITimeoutError")
+
+
+def _read_google_stream(chunks) -> dict:
+    """The pieces of one Gemini answer put together: text, thoughts, finish, model version and the last usage figures."""
+    out: dict[str, Any] = {"text": "", "thoughts": "", "finish": "", "version": None, "usage": None}
+    for chunk in chunks:
+        out["version"] = getattr(chunk, "model_version", None) or out["version"]
+        out["usage"] = getattr(chunk, "usage_metadata", None) or out["usage"]
+        for cand in (getattr(chunk, "candidates", None) or [])[:1]:
+            for part in (getattr(cand.content, "parts", None) or []) if cand.content else []:
+                if getattr(part, "text", None):
+                    out["thoughts" if getattr(part, "thought", False) else "text"] += part.text
+            finish = str(getattr(cand, "finish_reason", None) or "")
+            out["finish"] = finish.replace("FinishReason.", "").lower() or out["finish"]
+    return out
+
+
 def _send_gemini_native(
     base_url: str,  # unused — SDK handles endpoints
     api_key: str,
@@ -1791,8 +1839,10 @@ def _send_gemini_native(
         raise RuntimeError("Gemini (Vertex) has no Files API: send the video as sampled_frames.")
 
     # Vertex: the SDK's express client, key only (project + key together is refused by the SDK).
+    # The timeout is from one piece of the answer to the next. The SDK would also tell Google to give up after it, which is
+    # for the whole answer: the header says an hour instead.
     client = genai.Client(api_key=api_key, vertexai=True if vertex else None,
-                          http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+                          http_options=types.HttpOptions(timeout=int(timeout * 1000), headers={"X-Server-Timeout": "3600"}))
 
     # Convert messages: extract system, convert user content (including images)
     system_text = None
@@ -1931,7 +1981,7 @@ def _send_gemini_native(
 
     start = time.perf_counter()
     try:
-        media = (gemini_video_part(client, types, video, video_fps, timeout)
+        media = (gemini_video_part(client, types, video, video_fps, _GOOGLE_UPLOAD_SECONDS)
                  if video is not None else nullcontext(None))
         with media as video_part:
             if video_part is not None:
@@ -1940,9 +1990,8 @@ def _send_gemini_native(
                 else:
                     contents.append(types.Content(role="user", parts=[video_part]))
             try:
-                response = client.models.generate_content(
-                    model=model, contents=contents,
-                    config=types.GenerateContentConfig(**config_kwargs))
+                reply = _read_google_stream(client.models.generate_content_stream(
+                    model=model, contents=contents, config=types.GenerateContentConfig(**config_kwargs)))
             except Exception as e:
                 # The Fast level asks for "minimal", which 3.8-flash and
                 # 3.1-pro reject (live 2026-10-12): retry once at "low".
@@ -1954,46 +2003,33 @@ def _send_gemini_native(
                 tc = config_kwargs["thinking_config"]
                 config_kwargs["thinking_config"] = types.ThinkingConfig(
                     thinking_level="low", include_thoughts=tc.include_thoughts)
-                response = client.models.generate_content(
-                    model=model, contents=contents,
-                    config=types.GenerateContentConfig(**config_kwargs))
+                reply = _read_google_stream(client.models.generate_content_stream(
+                    model=model, contents=contents, config=types.GenerateContentConfig(**config_kwargs)))
     except Exception as e:
+        if _is_late(e):
+            raise _late("Gemini (Vertex)" if vertex else "Gemini", timeout) from None
         # SDK exception messages are usually descriptive enough
         raise RuntimeError(f"Gemini SDK error: {e}") from None
     finally:
         client.close()
     elapsed = max(time.perf_counter() - start, 1e-6)
 
-    # Extract text from response. Thought parts (include_thoughts) go to the
-    # run stats, never into the prompt.
-    result_text, thoughts = "", ""
-    for cand in (response.candidates or [])[:1]:
-        if cand.content and cand.content.parts:
-            for p in cand.content.parts:
-                if getattr(p, "text", None):
-                    if getattr(p, "thought", False):
-                        thoughts += p.text
-                    else:
-                        result_text += p.text
-    finish = ""
-    try:
-        finish = str(response.candidates[0].finish_reason or "").replace("FinishReason.", "").lower()
-    except Exception:
-        pass
-    served = _reported_id(getattr(response, "model_version", None))
-    _note_run(seconds=round(elapsed, 2), served=served, finish=finish, reasoning=thoughts.strip())
+    # Thought parts (include_thoughts) go to the run stats, never into the prompt.
+    result_text = reply["text"]
+    served = _reported_id(reply["version"])
+    _note_run(seconds=round(elapsed, 2), served=served, finish=reply["finish"], reasoning=reply["thoughts"].strip())
     _note_served_model(model, served)
 
     # Log usage like Luna Core does
     try:
-        usage = response.usage_metadata
+        usage = reply["usage"]
         pt = getattr(usage, "prompt_token_count", None)
         ct = getattr(usage, "candidates_token_count", None)
         cached = getattr(usage, "cached_content_token_count", None) or 0
         tt = getattr(usage, "thoughts_token_count", None) or 0
         cache_note = f", cached={cached}" if cached else ""
         think_note = f", thoughts={tt}" if tt else ""
-        _note_run(tokens_in=pt, tokens_out=ct, reasoning_tokens=tt or None)
+        _note_run(tokens_in=pt, tokens_out=ct, tokens_cached=cached if usage is not None else None, reasoning_tokens=tt or None)
         print(
             f"[Luna-LLMPromptAPI] Gemini | {model} | "
             f"prompt={pt}, completion={ct}{cache_note}{think_note}, "
@@ -2008,6 +2044,60 @@ def _send_gemini_native(
 # ---------------------------------------------------------------------------
 # HTTP chat completion (OpenAI-compatible — LM Studio, Grok, Custom)
 # ---------------------------------------------------------------------------
+
+def _late(provider: str, seconds: float) -> RuntimeError:
+    """Nothing arrived for the time the user allows. The request is never sent again: the maker may still be writing, and
+    would bill both."""
+    level = (_run_stats().get("sent") or {}).get("thinking") or "not set"
+    return RuntimeError(f"{provider} sent nothing for {seconds:g} s (thinking: {level}), so the node stopped. It may still "
+                        "bill the request, which was not sent again. Choose less thinking, or raise Timeout in the settings.")
+
+
+def _is_stream(resp) -> bool:
+    headers = getattr(resp, "headers", None)
+    return headers is not None and "event-stream" in str(headers.get("Content-Type") or "").lower()
+
+
+def _sse(resp):
+    """The `data:` texts of a server-sent event stream. Every line that arrives, a comment too, is a sign of life: the
+    connection's timeout counts from one read to the next."""
+    for raw in resp:
+        line = raw.decode("utf-8", errors="replace").strip()
+        if line.startswith("data:"):
+            yield line[5:].strip()
+
+
+def _read_chat_stream(resp, url: str) -> dict:
+    """An OpenAI-style stream, put together to the shape of a whole reply."""
+    data: dict[str, Any] = {}
+    said: list[str] = []
+    thought: list[str] = []
+    finish, done = "", False
+    for text in _sse(resp):
+        if text == "[DONE]":
+            done = True
+            break
+        try:
+            piece = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(piece, dict):
+            continue
+        if piece.get("error"):
+            return piece
+        for key in ("model", "usage", "timings"):
+            if piece.get(key):
+                data[key] = piece[key]
+        first = (piece.get("choices") or [None])[0] or {}
+        delta = first.get("delta") or {}
+        said.append(delta.get("content") or "")
+        thought.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+        finish = first.get("finish_reason") or finish
+    if not (done or finish):
+        raise RuntimeError(f"The answer from {url} broke off in the middle.")
+    data["choices"] = [{"message": {"content": "".join(said), "reasoning_content": "".join(thought)}, "finish_reason": finish}]
+    return data
+
 
 def _send_chat_completion(
     provider: str,
@@ -2071,8 +2161,9 @@ def _send_chat_completion(
 
     # Per-provider sanitization
     payload = _sanitize_payload_for_provider(provider, payload, keep)
-
-    body = json.dumps(payload).encode("utf-8")
+    # The answer comes while it is written, so the timeout counts the seconds without a sign of life.
+    payload["stream"] = True
+    payload["stream_options"] = {"include_usage": True}
 
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -2083,23 +2174,32 @@ def _send_chat_completion(
         headers["x-grok-conv-id"] = str(uuid.UUID(digest[:32]))
 
     # Retry once on transient failures (429 rate limit, 503 overloaded)
-    last_err: Exception | None = None
-    for attempt in range(2):
-        req = urllib.request.Request(url, data=body, method="POST")
+    busy = False
+    while True:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST")
         for k, v in headers.items():
             req.add_header(k, v)
 
         start = time.perf_counter()
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8")
+                if _is_stream(resp):
+                    data, raw = _read_chat_stream(resp, url), ""
+                else:
+                    data, raw = None, resp.read().decode("utf-8")
             elapsed = max(time.perf_counter() - start, 1e-6)
             break  # success
         except urllib.error.HTTPError as e:
-            if e.code in (429, 503) and attempt == 0:
-                print(f"[Luna-LLMPromptAPI] HTTP {e.code} on attempt {attempt+1}, retrying in 1.5s...")
+            if e.code in (429, 503) and not busy:
+                print(f"[Luna-LLMPromptAPI] HTTP {e.code} on attempt 1, retrying in 1.5s...")
                 time.sleep(1.5)
-                last_err = e
+                busy = True
+                continue
+            if provider == "Custom" and e.code in (400, 422) and "stream" in payload:
+                # An unknown server that cannot send its answer in pieces: ask for it whole.
+                print(f"[Luna-LLMPromptAPI] HTTP {e.code} from {url}; asking again without streaming.")
+                payload.pop("stream")
+                payload.pop("stream_options")
                 continue
             try:
                 err_body = e.read().decode("utf-8", errors="replace")
@@ -2111,25 +2211,22 @@ def _send_chat_completion(
         except urllib.error.URLError as e:
             raise RuntimeError(f"Cannot reach {url}: {e.reason}") from None
         except TimeoutError:
-            # Never sent again: the maker may still be writing, and would bill both.
-            raise RuntimeError(f"Timed out after {timeout:.0f}s waiting for {url}") from None
+            raise _late(provider, timeout) from None
         except (OSError, http.client.HTTPException) as e:
             raise RuntimeError(f"Connection to {url} lost: {e!r}") from None
-    else:
-        # Loop exited without break — both attempts failed
-        raise RuntimeError(f"Both attempts failed: {last_err}") from None
 
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        raise RuntimeError(f"Non-JSON response from {url}: {raw[:500]}") from None
+    if data is None:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            raise RuntimeError(f"Non-JSON response from {url}: {raw[:500]}") from None
 
     if not isinstance(data, dict):
         raise RuntimeError(f"Unexpected response shape from {url}: {raw[:500]}")
 
     err = data.get("error")
-    if isinstance(err, dict):
-        raise RuntimeError(f"API error: {err.get('message', err)}")
+    if err:
+        raise RuntimeError(f"API error: {err.get('message', err) if isinstance(err, dict) else err}")
 
     choices = data.get("choices")
     if not isinstance(choices, list) or not choices:
@@ -2170,7 +2267,7 @@ def _send_chat_completion(
     tok_s = timings.get("predicted_per_second")
     if not tok_s and provider in ("Strata", "Custom") and isinstance(ct, int) and ct > 0 and elapsed > 0:
         tok_s = ct / elapsed
-    _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, served=data.get("model"),
+    _note_run(seconds=round(elapsed, 2), tokens_in=pt, tokens_out=ct, tokens_cached=cached, served=data.get("model"),
               tok_s=round(float(tok_s), 1) if tok_s else None,
               finish=str(first.get("finish_reason") or ""),
               reasoning_tokens=thought,
@@ -2302,10 +2399,12 @@ def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict
     except anthropic.APIStatusError as e:
         raise RuntimeError(f"Anthropic API error {e.status_code}: {e.message}") from None
     except anthropic.APITimeoutError:
-        raise RuntimeError(f"Anthropic did not answer within {timeout:.0f}s.") from None
+        raise _late("Anthropic", timeout) from None
     except anthropic.APIConnectionError as e:
         raise RuntimeError(f"Cannot reach the Anthropic API: {e}") from None
     except Exception as e:  # a connection dropped mid-stream comes up as the HTTP library's own error
+        if _is_late(e):
+            raise _late("Anthropic", timeout) from None
         raise RuntimeError(f"The Anthropic stream failed: {type(e).__name__}: {e}") from None
     elapsed = max(time.perf_counter() - start, 1e-6)
 
@@ -2338,7 +2437,7 @@ def _send_anthropic(base_url: str, api_key: str, model: str, messages: list[dict
     served = getattr(msg, "model", None)
     print(f"[Luna-LLMPromptAPI] Anthropic | {served or 'model not reported'} | effort={effort or 'model default'} | "
           f"input={tokens_in}, output={u.output_tokens}{cache_note}, stop={stop}, time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), tokens_in=tokens_in, tokens_out=u.output_tokens, served=served,
+    _note_run(seconds=round(elapsed, 2), tokens_in=tokens_in, tokens_out=u.output_tokens, tokens_cached=cache_read, served=served,
               finish=stop, reasoning="\n\n".join(thoughts).strip())
     return "".join(texts).strip()
 
@@ -2487,24 +2586,56 @@ def _cli_workdir():
     return tempfile.TemporaryDirectory(dir=str(root), ignore_cleanup_errors=True)
 
 
+_CLI_PROVIDERS = {"claude": "Claude (Max)", "codex": "Codex (ChatGPT)", "grok": "Grok (SuperGrok)", "agy": "Gemini (Antigravity)"}
+
+
 def _cli_run(cmd: list[str], *, input_text: str | None, cwd: str, timeout: float,
              env: dict | None = None):
+    """Run a program to its end. timeout: seconds without a line from it, on either pipe; a program that keeps writing is
+    waited for."""
     import subprocess
     proc = subprocess.Popen(cmd, stdin=None if input_text is None else subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
+    lines: dict[str, list[str]] = {"out": [], "err": []}
+    heard = [time.monotonic()]
+
+    def listen(pipe, into):
+        with contextlib.suppress(ValueError, OSError):
+            for line in pipe:
+                into.append(line)
+                heard[0] = time.monotonic()
+
+    def feed():
+        with contextlib.suppress(ValueError, OSError):
+            proc.stdin.write(input_text)
+            heard[0] = time.monotonic()
+        with contextlib.suppress(ValueError, OSError):
+            proc.stdin.close()
+    ears = [threading.Thread(target=listen, args=(proc.stdout, lines["out"]), daemon=True),
+            threading.Thread(target=listen, args=(proc.stderr, lines["err"]), daemon=True)]
+    for t in ears + ([threading.Thread(target=feed, daemon=True)] if input_text is not None else []):
+        t.start()
     try:
-        out, err = proc.communicate(input_text, timeout=timeout)
+        while True:
+            try:
+                proc.wait(0.1)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() - heard[0] > timeout:
+                    raise TimeoutError from None
+        for t in ears:  # a child it left behind may hold the pipes open
+            t.join(5)
+        out, err = "".join(lines["out"]), "".join(lines["err"])
     except BaseException as e:
         # The CLIs start children (MCP servers); left alive they hold the pipes and the work folder.
         if os.name == "nt":
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
         proc.kill()
-        try:
-            proc.communicate(timeout=5)
-        except (subprocess.TimeoutExpired, ValueError, OSError):
-            pass
-        if isinstance(e, subprocess.TimeoutExpired):
-            raise RuntimeError(f"{Path(cmd[0]).name} did not answer within {timeout:.0f}s.") from None
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(5)
+        if isinstance(e, TimeoutError):
+            name = Path(cmd[0]).stem.lower()
+            raise _late(_CLI_PROVIDERS.get(name, name), timeout) from None
         raise
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
@@ -2538,7 +2669,8 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
     with _cli_workdir() as wd:
         cmd = [exe, "-p", "--model", model, "--tools", "", "--strict-mcp-config",
                "--setting-sources", "", "--no-session-persistence",
-               "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+               "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--include-partial-messages"]  # a line for every piece: the sign that it still works
         if system:
             sp = Path(wd) / "system.md"
             sp.write_text(system, encoding="utf-8")
@@ -2570,7 +2702,8 @@ def _send_claude_cli(model: str, messages: list[dict], timeout: float, reasoning
           f"time={elapsed:.2f}s (api {result.get('duration_api_ms', 0) / 1000:.1f}s)")
     u = result.get("usage") or {}
     tokens_in = sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-    _note_run(seconds=round(elapsed, 2), served=used, tokens_in=tokens_in or None, tokens_out=u.get("output_tokens"))
+    _note_run(seconds=round(elapsed, 2), served=used, tokens_in=tokens_in or None, tokens_out=u.get("output_tokens"),
+              tokens_cached=u.get("cache_read_input_tokens"))
     return result.get("result") or ""
 
 
@@ -2659,7 +2792,7 @@ def _send_codex_cli(model: str, messages: list[dict], timeout: float, reasoning_
     print(f"[Luna-LLMPromptAPI] Codex (ChatGPT) | {model} | effort={effort or 'model default'} | {len(images)} image(s) | "
           f"prompt={usage.get('input_tokens')}, completion={usage.get('output_tokens')}, "
           f"reasoning={thought}, time={elapsed:.2f}s")
-    _note_run(seconds=round(elapsed, 2), tokens_in=usage.get("input_tokens"),
+    _note_run(seconds=round(elapsed, 2), tokens_in=usage.get("input_tokens"), tokens_cached=usage.get("cached_input_tokens"),
               tokens_out=usage.get("output_tokens"), reasoning_tokens=thought or None)
     return answer
 
@@ -2695,7 +2828,7 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
         rules = (system or "Answer the request.").replace("${{", "$ {{").replace("${%", "$ {%")
         agent.write_text("---\nname: luna-writer\ndescription: Writes one prompt.\npromptMode: full\ntools: []\n"
                          f"discoverSkills: false\nagentsMd: false\n---\n{rules}\n", encoding="utf-8", newline="\n")
-        base = [exe, "-m", model, "--output-format", "json", "--agent", str(agent),
+        base = [exe, "-m", model, "--output-format", "streaming-json", "--agent", str(agent),
                 "--tools", "todo_write", "--disallowed-tools", "todo_write,search_tool,use_tool",
                 "--disable-web-search", "--no-plan", "--no-subagents", "--max-turns", "1", "--verbatim",
                 "--cwd", wd]
@@ -2726,16 +2859,26 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
         cmd = base + ["--prompt-file", str(pf)]
         t0 = time.perf_counter()
         p = _cli_run(cmd, input_text=None, cwd=wd, timeout=timeout, env=env)
-    try:
-        payload = json.loads(p.stdout)
-    except Exception:
-        payload = None
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"Grok CLI returned no JSON (exit {p.returncode}): "
+    # One event a line: thought and text come in pieces, `end` closes with the figures (grok 1.0.77, 2026-12-29).
+    payload, said, thoughts = None, "", ""
+    for raw in (p.stdout or "").splitlines():
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "text":
+            said += str(event.get("data") or "")
+        elif kind == "thought":
+            thoughts += str(event.get("data") or "")
+        elif kind == "error":
+            raise RuntimeError(f"Grok CLI: {event.get('message')}")
+        elif kind == "end":
+            payload = event
+    if payload is None:
+        raise RuntimeError(f"Grok CLI returned no answer (exit {p.returncode}): "
                            f"{(p.stderr or p.stdout)[-600:]}")
-    if payload.get("type") == "error":
-        raise RuntimeError(f"Grok CLI: {payload.get('message')}")
-    answer = str(payload.get("text") or "").strip()
+    answer = said.strip()
     if not answer:
         raise RuntimeError(f"Grok CLI returned no text (stopReason={payload.get('stopReason')}).")
     elapsed = time.perf_counter() - t0
@@ -2750,8 +2893,8 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
           f"prompt={tin}, completion={tout}, reasoning={thought} (effort={effort or 'model default'}), "
           f"time={elapsed:.2f}s")
     _note_run(seconds=round(elapsed, 2), finish=str(payload.get("stopReason") or ""),
-              tokens_in=tin, tokens_out=tout, reasoning_tokens=thought,
-              reasoning=str(payload.get("thought") or "").strip())
+              tokens_in=tin, tokens_out=tout, reasoning_tokens=thought, tokens_cached=u.get("cache_read_input_tokens"),
+              reasoning=thoughts.strip())
     return answer
 
 
@@ -2818,9 +2961,10 @@ def _send_agy_cli(model: str, messages: list[dict], timeout: float, reasoning_ef
         line = json.dumps({"event": "user", "message": {"role": "user",
                                                          "content": [{"type": "text", "text": body}]}})
         cmd = [exe, "--agent", "luna-writer", "--model", slug, "--input-format", "stream-json",
-               "--output-format", "stream-json", "--disable-slash-commands", "--print-timeout", f"{int(timeout)}s"]
+               "--output-format", "stream-json", "--disable-slash-commands",
+               "--print-timeout", "3600s"]  # for the whole answer; the silence is counted here
         t0 = time.perf_counter()
-        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout + 15, env=env)
+        p = _cli_run(cmd, input_text=line + "\n", cwd=wd, timeout=timeout, env=env)
     payload = None
     for raw in reversed((p.stdout or "").splitlines()):
         try:
@@ -2891,7 +3035,7 @@ def _send_lmstudio(base_url: str, api_key: str | None, model: str, messages: lis
         body["reasoning"] = want
 
     t0 = time.perf_counter()
-    data = _lmstudio_request(base_url, "/api/v1/chat", api_key, body, timeout=timeout)
+    data = _lmstudio_request(base_url, "/api/v1/chat", api_key, body, timeout=timeout, stream=True)
     elapsed = time.perf_counter() - t0
     answer, thoughts = "", ""
     for item in data.get("output") or []:
@@ -3591,10 +3735,11 @@ def write_prompt_api(
         # min_p / repetition_penalty: only LM Studio and Strata take them, so only their senders read them.
         min_p = card.get("min_p", min_p)
         repeat_penalty = card.get("repetition_penalty", repeat_penalty)
-    keep, timeout = cache != "off", float(timeout_seconds or rules.WAIT_SECONDS)
+    keep = cache != "off"
     max_tokens = rules.answer_length(provider, max_tokens)
     sent = rules.sent(provider, model_name, chosen, reply=max_tokens, own_sampling=own, card=bool(card),
-                      profile=profile, reasoning=_lm_reasoning(lm_record), keep=keep, wait=timeout)
+                      profile=profile, reasoning=_lm_reasoning(lm_record), keep=keep, wait=timeout_seconds)
+    timeout = sent["wait_seconds"]
     if not level and have.options:
         sent["thinking"] = "the maker's own"
     _note_run(sent=sent, level=sent["thinking"], quality=(quality or "custom").lower())

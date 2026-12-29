@@ -246,6 +246,16 @@ def reply_limit(provider: str, model: str, level: str, reply: int, *, profile: d
 
 
 WAIT_SECONDS = 120.0  # without a sign of life (the user, 2026-12-29)
+# Measured 2026-12-29: these three send nothing at all while the model thinks, so nobody can tell it from a dead one.
+_SILENT_THINKING = ("OpenAI", "Codex (ChatGPT)", "Gemini (Antigravity)")
+_LONG_THINKING = (_H, _X, _MAX, "ultra")
+
+
+def silence_seconds(provider: str, level: str, chosen: float) -> float:
+    """How long nothing may arrive before the run stops: what the user set, on a silent route at least 10 minutes from
+    high up. A model that writes or thinks aloud is never cut off."""
+    chosen = float(chosen or WAIT_SECONDS)
+    return max(chosen, 600.0) if provider in _SILENT_THINKING and level in _LONG_THINKING else chosen
 
 
 def cache(provider: str, model: str) -> str:
@@ -348,4 +358,4 @@ def sent(provider: str, model: str, chosen: str | None, *, reply: int = 0, pictu
     return {"thinking": level or ("the maker's own" if have.options else "no control"), "note": note,
             "sampling": sampling,
             "reply_limit": reply_limit(provider, model, level, answer_length(provider, reply), profile=profile),
-            "wait_seconds": float(wait), "picture_mp": mp, "cache": keeps, "summary": " · ".join(words)}
+            "wait_seconds": silence_seconds(provider, level, wait), "picture_mp": mp, "cache": keeps, "summary": " · ".join(words)}

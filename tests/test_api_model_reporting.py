@@ -43,8 +43,8 @@ class ModelReporting(unittest.TestCase):
         except ImportError:
             self.skipTest("google-genai not installed")
         with mock.patch.object(google.genai, "Client") as client:
-            client.return_value.models.generate_content.return_value = SimpleNamespace(
-                candidates=[], usage_metadata=None, model_version=None)
+            client.return_value.models.generate_content_stream.return_value = [SimpleNamespace(
+                candidates=[], usage_metadata=None, model_version=None)]
             self.mod._send_gemini_native("", "k", "gemini-3.6-flash", [{"role": "user", "content": "x"}],
                                          {}, "text", [], 0, "None", 10.0)
         self.assertNotIn("served", self.mod._run_stats())

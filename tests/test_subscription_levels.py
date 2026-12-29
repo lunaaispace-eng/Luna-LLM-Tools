@@ -24,7 +24,7 @@ class SubscriptionLevels(unittest.TestCase):
         seen = {}
         usage = {"input_tokens": 3, "cache_read_input_tokens": 4000, "cache_creation_input_tokens": 500, "output_tokens": 9}
         answers = {"Claude (Max)": json.dumps({"type": "result", "result": "A", "modelUsage": {}, "usage": usage}),
-                   "Codex (ChatGPT)": "", "Grok (SuperGrok)": json.dumps({"text": "A", "usage": {}}),
+                   "Codex (ChatGPT)": "", "Grok (SuperGrok)": '{"type": "text", "data": "A"}\n{"type": "end", "usage": {}}',
                    "Gemini (Antigravity)": json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "A"}})}
 
         def fake_run(cmd, *, input_text, cwd, timeout, env=None):
@@ -75,7 +75,7 @@ class SubscriptionLevels(unittest.TestCase):
                                       ("gemini-3.8-flash-low", "high", "gemini-3.8-flash-high")):
             cmd, seconds, _ = self.run_cli("Gemini (Antigravity)", model, thinking)
             self.assertEqual(self.after(cmd, "--model"), slug)
-            self.assertEqual((self.after(cmd, "--print-timeout"), seconds), ("120s", 135.0))
+            self.assertEqual((self.after(cmd, "--print-timeout"), seconds), ("3600s", 600.0 if slug.endswith("high") else 120.0))
 
     def test_the_built_in_names(self):
         names = {p: c["fallback_models"] for p, c in self.mod.PROVIDERS.items()}

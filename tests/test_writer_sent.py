@@ -51,10 +51,10 @@ class Google:
         def generate(model, contents, config):
             self.calls.append((model, config))
             part = SimpleNamespace(text="A prompt", thought=False)
-            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]),
-                                                               finish_reason="STOP")],
-                                   model_version=model, usage_metadata=None)
-        return SimpleNamespace(models=SimpleNamespace(generate_content=generate), close=lambda: None)
+            return [SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]),
+                                                                finish_reason="STOP")],
+                                    model_version=model, usage_metadata=None)]
+        return SimpleNamespace(models=SimpleNamespace(generate_content_stream=generate), close=lambda: None)
 
     @property
     def config(self):
@@ -274,7 +274,7 @@ class SentTests(Base):
 
     def test_an_unknown_server_gets_nothing_it_did_not_ask_for(self):
         body = self.write("Custom", "some-model", server_url="http://127.0.0.1:9/v1")[0].body
-        self.assertEqual(sorted(body), ["max_tokens", "messages", "model"])
+        self.assertEqual(sorted(body), ["max_tokens", "messages", "model", "stream", "stream_options"])
         self.assertEqual(body["max_tokens"], 4096)
 
 
