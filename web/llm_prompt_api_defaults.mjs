@@ -36,7 +36,8 @@ export function save(store, provider, model, values) {
     return {
         version: 1,
         start: { provider, model, job: only(values, (name) => JOB.has(name)) },
-        models: { ...store.models, [keyOf(provider, model)]: only(values, (name) => !JOB.has(name)) },
+        // the one saved last stands last: addressOf reads it
+        models: { ...forget(store, provider, model).models, [keyOf(provider, model)]: only(values, (name) => !JOB.has(name)) },
     };
 }
 
@@ -56,27 +57,41 @@ export function startOf(store) {
     return { provider, model, values: { ...store.models[keyOf(provider, model)], ...job } };
 }
 
-// The settings that still are as they were saved, on the pack's own values.
-function backToOwn(entry, now, own) {
-    const back = {};
-    for (const [name, value] of Object.entries(entry || {})) {
-        if (now[name] === value && name in own) back[name] = own[name];
+// What a default brings to a node, per setting: [the value it brings, the value that was there]. The node keeps this, so
+// that leaving the model takes back what the default brought and nothing the user set.
+export function brings(values, before) {
+    return Object.fromEntries(Object.entries(values).filter(([name]) => !JOB.has(name) && name in before)
+        .map(([name, value]) => [name, [value, before[name]]]));
+}
+
+// The server address that comes with a provider: the model's own, else the one saved last for any of its models.
+function addressOf(store, key) {
+    const all = Object.entries(store.models).filter(([name, values]) => providerOf(name) === providerOf(key) && ADDRESS in values);
+    return (all.find(([name]) => name === key) ?? all.at(-1))?.[1][ADDRESS];
+}
+
+// A node's model went from one to the other. `now` holds its widget values, `brought` what the last default brought.
+// Answers what to set and what is brought now. A provider whose list is not known yet has the key "provider|".
+export function pick(store, fromKey, toKey, now, brought) {
+    const moved = providerOf(fromKey) !== providerOf(toKey);
+    const then = { ...now };
+    const kept = {};
+    for (const [name, [value, before]] of Object.entries(brought)) {
+        if (name === ADDRESS && !moved) kept[name] = brought[name];
+        else if (then[name] === value) then[name] = before;
     }
-    return back;
+    const entry = only(store.models[toKey] ?? {}, (name) => name !== ADDRESS);
+    const address = moved ? addressOf(store, toKey) : undefined;
+    if (address !== undefined) entry[ADDRESS] = address;
+    const next = { ...kept, ...brings(entry, then) };
+    Object.assign(then, entry);
+    return { set: only(then, (name) => then[name] !== now[name]), brought: next };
 }
 
-// What to change on a node whose model went from one to the other. `now` holds its widget values, `own` the pack's.
-export function pick(store, fromKey, toKey, now, own) {
-    const change = { ...backToOwn(store.models[fromKey], now, own), ...store.models[toKey] };
-    if (providerOf(fromKey) === providerOf(toKey)) delete change[ADDRESS];
-    return change;
-}
-
-// What "forget" puts back on the node it is pressed on.
+// What "forget" puts back on the node it is pressed on: the settings that still are as saved, on the pack's own values.
 export function release(store, provider, model, now, own) {
-    const back = backToOwn(store.models[keyOf(provider, model)], now, own);
-    delete back[ADDRESS];
-    return back;
+    const entry = store.models[keyOf(provider, model)] ?? {};
+    return only(own, (name) => name !== ADDRESS && name in entry && now[name] === entry[name]);
 }
 
 // `plain` holds the pack's values: a new node has them where nothing was saved (a wired setting, one of a later version).

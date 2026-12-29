@@ -17,7 +17,7 @@
 
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
-import { FILE, forget, keyOf, parse, pick, release, save, startOf, stateOf } from "./llm_prompt_api_defaults.mjs";
+import { brings, FILE, forget, keyOf, parse, pick, release, save, startOf, stateOf } from "./llm_prompt_api_defaults.mjs";
 import { legacyThinking, wasSaved } from "./llm_prompt_api_legacy.mjs";
 import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=11";
 
@@ -211,7 +211,7 @@ function applyVisibility(node, { resize = false } = {}) {
 /* ------------------------------------------------------- model facts */
 
 const _info = new Map();   // "provider|model|url" -> info
-const _pending = new Set();
+const _pending = new Map();   // the same key -> its running request: every node that asks waits for the one answer
 let _lastProviders = {};   // provider -> ready, from the latest answer (dots stay lit meanwhile)
 const ownSampling = (node) => widget(node, "auto_settings")?.value === false;
 const cacheOff = (node) => widget(node, "cache")?.value === "off";
@@ -225,8 +225,10 @@ const shownKey = (node) => Object.keys(infoOf(node)?.settings || {}).join();
 async function fetchInfo(node, force = false) {
     const key = infoKey(node);
     if (!force && _info.has(key)) return _info.get(key);
-    if (_pending.has(key)) return null;
-    _pending.add(key);
+    if (!_pending.has(key)) _pending.set(key, askInfo(node, key));
+    return _pending.get(key);
+}
+async function askInfo(node, key) {
     const q = new URLSearchParams({ provider: provOf(node), model: modelOf(node),
         server_url: widget(node, "server_url")?.value || "", own: ownSampling(node) ? "1" : "0",
         cache: cacheOff(node) ? "off" : "" });
@@ -244,7 +246,9 @@ async function fetchInfo(node, force = false) {
     }
 }
 function refreshInfo(node, force = false) {
+    node.__llmaAsked = infoKey(node);
     fetchInfo(node, force).then(() => {
+        node.__llmaAsked = "";
         // "Show all settings on the node" shows the chosen model's settings too, no others.
         if (node.properties?.llmShowSettings && node.__llmaShown !== shownKey(node)) applyVisibility(node, { resize: true });
         renderFace(node);
@@ -263,7 +267,9 @@ async function readStore() {
     return parse(await r.text());
 }
 
-const nodeKey = (node) => keyOf(provOf(node), modelOf(node));
+// "<set server_url and refresh>" and the like stand in the list while it is not known: that is no model.
+const knownModel = (node) => !!modelOf(node) && !modelOf(node).startsWith("<");
+const nodeKey = (node) => keyOf(provOf(node), knownModel(node) ? modelOf(node) : "");
 const rawValues = (node) => Object.fromEntries(node.widgets.filter((w) => w.name !== FACE).map((w) => [w.name, w.value]));
 
 // Settings only, without their callbacks. A choice this version of the node does not offer is left out.
@@ -286,10 +292,20 @@ function markSliders(node) {
     node.__llmaSavedSampling = _store.models[node.__llmaKey]?.auto_settings === false;
 }
 
-// The provider's model list anew, the chosen model stays. Never the paid re-check of refreshList (↻).
-function askList(node) {
+// What a default brought to this node (llm_prompt_api_defaults.mjs, brings). Saved with the workflow, so that a node opened
+// later still knows it; a node no default touched has no such property.
+const broughtOf = (node) => node.properties?.llmaDefault || {};
+function remember(node, brought) {
+    node.properties = node.properties || {};
+    if (Object.keys(brought).length) node.properties.llmaDefault = brought;
+    else delete node.properties.llmaDefault;
+}
+
+// The provider's model list anew; the chosen model stays, unless there is none yet. Never the paid re-check of
+// refreshList (↻).
+function askList(node, keep = true) {
     const pw = widget(node, "provider");
-    node.__llmKeepModel = true;
+    node.__llmKeepModel = keep;
     try { pw?.callback?.(pw.value, app.canvas, node); } finally { node.__llmKeepModel = false; }
 }
 
@@ -304,6 +320,7 @@ function startNode(node) {
     if (!list.includes(start.model)) mw.options.values = [start.model, ...list];
     mw.value = start.model;
     applyValues(node, start.values);
+    remember(node, brings(start.values, node.__llmaOwn));
     return true;
 }
 
@@ -324,15 +341,19 @@ function watchBirth(node) {
     });
 }
 
-// Another model was picked: its saved settings come, those the last model's default brought go.
+// Another model was picked: its saved settings come, those the last model's default brought go. While the same provider's
+// list is on its way (a new server address) there is no other model yet, and nothing changes.
 function followModel(node) {
     const key = nodeKey(node);
-    if (!node.__llmaReady || key === node.__llmaKey) return;
+    const moved = !node.__llmaKey?.startsWith(keyOf(provOf(node), ""));
+    if (!node.__llmaReady || key === node.__llmaKey || !(knownModel(node) || moved)) return;
     const address = widget(node, "server_url")?.value;
-    applyValues(node, pick(_store, node.__llmaKey, key, rawValues(node), node.__llmaOwn));
+    const { set, brought } = pick(_store, node.__llmaKey, key, rawValues(node), broughtOf(node));
+    applyValues(node, set);
+    remember(node, brought);
     settle(node);
     markSliders(node);
-    if (widget(node, "server_url")?.value !== address) askList(node);
+    if (widget(node, "server_url")?.value !== address) askList(node, knownModel(node));
     notifyGraphChanged();
 }
 
@@ -490,7 +511,7 @@ function renderFace(node) {
     if (!root) return;
     // A model restored on load fires no callback, so a missing answer for the
     // current pair is fetched from here.
-    if (!infoOf(node) && !_pending.has(infoKey(node))) refreshInfo(node);
+    if (!infoOf(node) && node.__llmaAsked !== infoKey(node)) refreshInfo(node);
     renderProviders(node, root);
     renderModel(node, root);
     const info = infoOf(node);
@@ -675,7 +696,7 @@ function valuesOf(node) {
 }
 
 // Reads the file anew (another tab may have saved), changes it, writes it. The node keeps how that went for the footer.
-async function changeStore(node, change) {
+async function changeStore(node, change, what) {
     const values = JSON.stringify(valuesOf(node));
     node.__llmaSaving = { busy: true };
     refreshPanel(node);
@@ -687,8 +708,8 @@ async function changeStore(node, change) {
         markSliders(node);
         return true;
     } catch (e) {
-        console.warn("[Luna-LLMPromptAPI] the default could not be saved:", e);
-        node.__llmaSaving = { failed: values };
+        console.warn(`[Luna-LLMPromptAPI] ${what} the default failed:`, e);
+        node.__llmaSaving = { failed: values, what };
         return false;
     } finally {
         refreshPanel(node);
@@ -699,31 +720,42 @@ const DEFAULTS = {
     view(node) {
         const model = modelOf(node);
         const values = valuesOf(node);
-        if (!values || !model || model.startsWith("<")) return null;   // "<start LM Studio's server …>" is no model
+        if (!values || !knownModel(node)) return null;
         const { settings, sent } = infoOf(node);
         const plain = Object.fromEntries(Object.entries(settings).map(([name, has]) => [name, has.default]));
         plain.thinking = sent?.[REC]?.thinking;
         const { isDefault, saved } = stateOf(_store, provOf(node), model, values, plain);
-        const { busy, failed } = node.__llmaSaving || {};
+        const { busy, failed, what } = node.__llmaSaving || {};
         if (busy) return { label: "saving…", title: "", press: false, forget: false };
         if (failed === JSON.stringify(values)) {
-            return { label: "could not save", title: "ComfyUI did not take it. What was saved before is still there. Press to try again.",
-                press: true, forget: saved };
+            return { label: `could not ${what}`, title: "ComfyUI did not take it. What was saved before is still there. Press to try again.",
+                press: true, forget: saved && what !== "forget" };
         }
         if (isDefault) return { label: "✓ default", title: `New nodes start with ${model} and these settings.`, press: false, forget: true };
         return { label: "Save as default", title: `New nodes start with ${model} and these settings. Picking ${model} brings them too.`,
             press: true, forget: saved };
     },
-    save(node) {
-        const now = [provOf(node), modelOf(node), valuesOf(node)];
-        return changeStore(node, (store) => save(store, ...now));
+    // The word in the footer: save, or once more what has just failed.
+    press(node) {
+        const { failed, what } = node.__llmaSaving || {};
+        return what === "forget" && failed === JSON.stringify(valuesOf(node)) ? DEFAULTS.forget(node) : DEFAULTS.save(node);
+    },
+    async save(node) {
+        const which = [provOf(node), modelOf(node)];
+        const values = valuesOf(node);
+        if (!await changeStore(node, (store) => save(store, ...which, values), "save") || nodeKey(node) !== keyOf(...which)) return;
+        const before = Object.fromEntries(Object.entries(broughtOf(node)).map(([name, pair]) => [name, pair[1]]));
+        remember(node, brings(values, { ...node.__llmaOwn, ...before }));
+        notifyGraphChanged();
     },
     async forget(node) {
         const which = [provOf(node), modelOf(node)];
         let old;
-        const done = await changeStore(node, (store) => { old = store; return forget(store, ...which); });
+        const done = await changeStore(node, (store) => { old = store; return forget(store, ...which); }, "forget");
         if (!done || nodeKey(node) !== keyOf(...which)) return;
         applyValues(node, release(old, ...which, rawValues(node), node.__llmaOwn));
+        const { server_url } = broughtOf(node);
+        remember(node, server_url ? { server_url } : {});
         refreshInfo(node);
         notifyGraphChanged();
     },

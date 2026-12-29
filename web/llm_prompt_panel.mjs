@@ -134,7 +134,7 @@ export function openPanel(node, api) {
     // sectionNote(node, title) -> text | undefined, rowVisible(node, name) -> bool,
     // autoValue(node, name) -> the value Auto sends for a dimmed row, or undefined (then the widget's),
     // note(node, name) -> a few words beside the control, shown(node, name, value) -> what a number box shows for a value,
-    // defaults: { view(node) -> null | { label, title, press, forget }, save(node), forget(node) }, two words in the footer.
+    // defaults: { view(node) -> null | { label, title, press, forget }, press(node), forget(node) }, two words in the footer.
     // Left out, the GGUF node's own tables and notes apply unchanged.
     if (isPanelOpenFor(node)) { closePanel(); return; }
     closePanel();
@@ -267,7 +267,7 @@ export function openPanel(node, api) {
         const act = e.target.dataset?.act;
         if (act === "close") closePanel();
         if (act === "shownode") { closePanel(); api.showOnNode(node); }
-        if (act === "default" && api.defaults.view(node)?.press) api.defaults.save(node);
+        if (act === "default" && api.defaults.view(node)?.press) api.defaults.press(node);
         if (act === "forget") api.defaults.forget(node);
     });
     el.addEventListener("keydown", (e) => { if (e.key !== "Escape") e.stopPropagation(); });

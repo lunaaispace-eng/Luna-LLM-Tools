@@ -275,7 +275,8 @@ Like the local node, the API node shows a compact face; every other setting live
   - A new node starts with what was saved last. Your idea, the seed and the system prompt are not saved.
   - A model you pick by hand, on any node, brings the settings saved for it: thinking, sampling, cache, answer length, timeout, context
     and unload. Format, split, check, stop words and the picture and video settings stay as they are on the node.
-  - A model with nothing saved gets the node's own values in place of what the last model's default brought.
+  - Picking a model with nothing saved takes back what the last model's default brought. What you had set before returns.
+  - A server address belongs to its provider: it comes and goes with the provider, not with the model.
   - Workflows, copies and imported prompts open as they were saved.
   - **forget** deletes what was saved for the chosen model. **✓ default** means that new nodes start exactly like this one.
   - The file is `ComfyUI/user/default/luna_llm_api_defaults.json`. It holds no keys.
