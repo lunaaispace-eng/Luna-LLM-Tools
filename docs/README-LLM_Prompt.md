@@ -272,7 +272,8 @@ Like the local node, the API node shows a compact face; every other setting live
 - **⚙** shows the settings the chosen model has, and no others: every level, the cache, the answer length and the timeout.
   They start on the right value for that model and can be changed. The sampling sliders belong to local servers.
 - **Save as default** (at the bottom of ⚙) saves the provider, the model and the settings as they are now:
-  - A new node starts with what was saved last. Your idea, the seed and the system prompt are not saved.
+  - A new node starts with what was saved last; with nothing saved, on Claude Opus through the Claude API. Your idea, the seed and the
+    system prompt are not saved.
   - A model you pick by hand, on any node, brings the settings saved for it: thinking, sampling, cache, answer length, timeout, context
     and unload. Format, split, check, stop words and the picture and video settings stay as they are on the node.
   - Picking a model with nothing saved takes back what the last model's default brought. What you had set before returns.

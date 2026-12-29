@@ -36,6 +36,13 @@ class ApiModelsTest(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = _comfy.load("llm_prompt_api_node")
 
+    def test_a_new_node_starts_on_claude(self):
+        """Never on Gemini (the user, 2026-12-29). The provider list keeps its order, so the buttons stay where they are."""
+        have = {i.id: i for i in self.mod.LLMPromptAPINode.define_schema().inputs}
+        self.assertEqual((have["provider"].default, have["model_name"].default), ("Anthropic", "claude-opus-5-6"))
+        self.assertIn("claude-opus-5-6", have["model_name"].options)
+        self.assertEqual(have["provider"].options[0], "Gemini")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
