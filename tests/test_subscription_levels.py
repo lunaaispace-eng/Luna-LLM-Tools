@@ -110,6 +110,13 @@ class SubscriptionLevels(unittest.TestCase):
         self.assertEqual((self.after(cmd, "--model"), self.after(cmd, "--effort")), ("claude-opus-5-5", "max"))
         self.assertIs(self.mod.LLMPromptAPINode.validate_inputs(model_name="claude-opus-5-5"), True)
 
+    def test_the_face_knows_every_provider(self):
+        """One without an entry is taken for Custom: Vertex told the user it needs a server URL (2026-12-29)."""
+        face = (ROOT / "web" / "llm_prompt_api_face.js").read_text(encoding="utf-8")
+        known = dict(re.findall(r'^    "([^"]+)": \["[^"]+", "(\w+)"\],', face, re.M))
+        self.assertEqual(set(known), set(self.mod.PROVIDERS))
+        self.assertEqual([p for p, kind in known.items() if kind == "custom"], ["Custom"])
+
     def test_the_page_carries_the_same_names(self):
         js = re.sub(r"//.*", "", (ROOT / "web" / "llm_prompt_api.js").read_text(encoding="utf-8"))
         for provider, cfg in self.mod.PROVIDERS.items():

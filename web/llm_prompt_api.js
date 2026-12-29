@@ -340,7 +340,8 @@ app.registerExtension({
                 updateProviderSpecificVisibility(node);
             });
             watch("server_url", () => refreshModels(node));
-            watch("model_filter", () => refreshModels(node));
+            // The filter shortens the list. The chosen model stays, also a saved older one that no list names.
+            watch("model_filter", () => refreshModels(node, true));
             watch("video_input_mode", () => updateProviderSpecificVisibility(node));
 
             return r;

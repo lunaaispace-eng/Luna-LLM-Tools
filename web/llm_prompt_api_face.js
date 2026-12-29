@@ -34,6 +34,7 @@ const C = {
 // Provider -> short button label and the kind of route behind it.
 const PROVIDERS = {
     "Gemini": ["Gemini", "gemini"],
+    "Gemini (Vertex)": ["Gemini (Vertex)", "gemini"],
     "Grok (xAI)": ["Grok", "xai"],
     "OpenAI": ["OpenAI", "openai"],
     "Anthropic": ["Claude API", "anthropic"],
@@ -364,7 +365,7 @@ function renderModel(node, root) {
         m1 = "<span>model info…</span>";
     }
     const hidden = info?.hidden_count ? ` ${info.hidden_count} retired models are hidden.` : "";
-    m1 += `<button class="llma-btn all" data-act="refresh" title="${kindOf(provOf(node)) === "gemini"
+    m1 += `<button class="llma-btn all" data-act="refresh" title="${provOf(node) === "Gemini"
         ? `Refresh the model list and re-check every Gemini model (about 20 tiny calls, under $0.01).${hidden}`
         : "Refresh the model list"}">↻</button>`;
     const fam = familyOf(widget(node, "system_prompt")?.value);
@@ -605,8 +606,8 @@ const PANEL_API = {
     },
     // Where a value comes from, or what it means, beside its control.
     note(n, name) {
-        const wait = sentOf(n)?.wait_seconds;
-        if (name === "timeout_seconds" && wait > Number(widget(n, name)?.value)) {
+        const wait = sentOf(n)?.wait_seconds;   // the server answers for a timeout of 120: more is a silent route's minimum
+        if (name === "timeout_seconds" && wait > 120 && wait > Number(widget(n, name)?.value)) {
             return `at this level the node waits ${wait} s: ${(PROVIDERS[provOf(n)] || [provOf(n)])[0]} is silent while it thinks`;
         }
         return name === "thinking" ? "" : settingOf(n, name)?.note || "";   // the section's own line says it for thinking

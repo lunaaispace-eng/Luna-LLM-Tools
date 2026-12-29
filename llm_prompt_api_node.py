@@ -1730,6 +1730,8 @@ def _read_google_stream(chunks) -> dict:
                     out["thoughts" if getattr(part, "thought", False) else "text"] += part.text
             finish = str(getattr(cand, "finish_reason", None) or "")
             out["finish"] = finish.replace("FinishReason.", "").lower() or out["finish"]
+    if out["text"] and not out["finish"]:
+        raise RuntimeError("The answer broke off in the middle.")
     return out
 
 
@@ -1984,7 +1986,7 @@ def _late(provider: str, seconds: float) -> RuntimeError:
     """Nothing arrived for the time the user allows. The request is never sent again: the maker may still be writing, and
     would bill both."""
     level = (_run_stats().get("sent") or {}).get("thinking") or "not set"
-    return RuntimeError(f"{provider} sent nothing for {seconds:g} s (thinking: {level}), so the node stopped. It may still "
+    return RuntimeError(f"{provider} timed out: it sent nothing for {seconds:g} s (thinking: {level}), so the node stopped. It may still "
                         "bill the request, which was not sent again. Choose less thinking, or raise Timeout in the settings.")
 
 
@@ -2000,6 +2002,13 @@ def _sse(resp):
         line = raw.decode("utf-8", errors="replace").strip()
         if line.startswith("data:"):
             yield line[5:].strip()
+
+
+def _plain_text(content) -> str:
+    """A message's text: a string, or the text of its blocks."""
+    if isinstance(content, list):
+        return "".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
+    return content if isinstance(content, str) else ""
 
 
 def _read_chat_stream(resp, url: str) -> dict:
@@ -2025,8 +2034,8 @@ def _read_chat_stream(resp, url: str) -> dict:
                 data[key] = piece[key]
         first = (piece.get("choices") or [None])[0] or {}
         delta = first.get("delta") or {}
-        said.append(delta.get("content") or "")
-        thought.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+        said.append(_plain_text(delta.get("content")))
+        thought.append(_plain_text(delta.get("reasoning_content") or delta.get("reasoning")))
         finish = first.get("finish_reason") or finish
     if not (done or finish):
         raise RuntimeError(f"The answer from {url} broke off in the middle.")
@@ -2171,14 +2180,7 @@ def _send_chat_completion(
     msg = first.get("message") or {}
     content = msg.get("content", "")
 
-    if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, dict):
-                t = block.get("text")
-                if isinstance(t, str):
-                    parts.append(t)
-        content = "".join(parts)
+    content = _plain_text(content)
 
     usage = data.get("usage") or {}
     pt = usage.get("prompt_tokens")

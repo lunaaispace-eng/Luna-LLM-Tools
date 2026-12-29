@@ -84,8 +84,8 @@ class WriterApiTest(unittest.TestCase):
         self.assertEqual(self.api.legacy_thinking(provider="OpenAI", model_name="gpt-6.3-astra", saved=saved), "high")
 
     def test_other_packs_keep_the_levels_they_know(self):
-        """Luna Director's list of 28 December has no max and no ultra and would refuse them; off is new on Claude."""
-        for provider, model, want in (("Anthropic", "claude-haiku-5-5", ["low", "medium", "high", "xhigh"]),
+        """Luna Director's list of 28 December has no max and no ultra and would refuse them. It knows off."""
+        for provider, model, want in (("Anthropic", "claude-haiku-5-5", ["off", "low", "medium", "high", "xhigh"]),
                                       ("Codex (ChatGPT)", "gpt-6.2-sol", ["low", "medium", "high", "xhigh"]),
                                       ("OpenAI", "gpt-6-luna", ["off", "low", "medium", "high", "xhigh"]),
                                       ("Gemini (Antigravity)", "claude-opus-5-5", ["low", "medium", "high"])):

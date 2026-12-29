@@ -116,13 +116,13 @@ class ChatTests(Live):
             with self.assertRaises(RuntimeError) as err:
                 self.chat(server)
             self.assertEqual(server.count, 1)
-        for word in ("OpenAI", f"{WAIT:g} s", "thinking: medium", "not sent again", "Timeout"):
+        for word in ("OpenAI timed out", f"{WAIT:g} s", "thinking: medium", "not sent again", "Timeout"):
             self.assertIn(word, str(err.exception))
 
     def test_a_server_that_never_answers(self):
         with Server([(WAIT * 3, _piece(content="late"))]) as server:
             started = time.monotonic()
-            with self.assertRaisesRegex(RuntimeError, f"sent nothing for {WAIT:g} s"):
+            with self.assertRaisesRegex(RuntimeError, f"it sent nothing for {WAIT:g} s"):
                 self.chat(server)
             self.assertLess(time.monotonic() - started, WAIT * 2.5)
             self.assertEqual(server.count, 1)
@@ -133,6 +133,12 @@ class ChatTests(Live):
         with Server(plan) as server:
             self.assertEqual(self.chat(server, "Grok (xAI)", "grok-4.7"), "A fox")
         self.assertEqual(self.mod._run_stats()["reasoning"], "hm yes")
+
+    def test_a_server_that_sends_its_text_as_blocks(self):
+        plan = [(0, _piece(content=[{"type": "text", "text": "A "}])), (0, _piece(content=[{"type": "text", "text": "fox"}])),
+                (0, _piece(finish="stop"))]
+        with Server(plan) as server:
+            self.assertEqual(self.chat(server, "Custom", "m"), "A fox")
 
     def test_half_an_answer_is_no_answer(self):
         with Server([(0, _piece(content="A red"))]) as server:
@@ -175,7 +181,7 @@ class LMStudioTests(Live):
 
     def test_silence_and_an_early_end(self):
         with Server([(WAIT * 3, self.event("chat.end", result={}))]) as server:
-            with self.assertRaisesRegex(RuntimeError, f"LM Studio sent nothing for {WAIT:g} s"):
+            with self.assertRaisesRegex(RuntimeError, f"LM Studio timed out: it sent nothing for {WAIT:g} s"):
                 self.mod._lmstudio_request(server.url, "/api/v1/chat", None, {"model": "q"}, timeout=WAIT, stream=True)
         with Server([(0, self.event("error", error={"message": "out of memory"}))]) as server:
             with self.assertRaisesRegex(RuntimeError, "out of memory"):
@@ -224,8 +230,26 @@ class GoogleTests(Live):
         def silent():
             yield self.chunk(("A ", False))
             raise httpx.ReadTimeout("timed out")
-        with self.assertRaisesRegex(RuntimeError, r"Gemini sent nothing for 120 s \(thinking: medium\)"):
+        with self.assertRaisesRegex(RuntimeError, r"Gemini timed out: it sent nothing for 120 s \(thinking: medium\)"):
             self.send(silent())
+
+
+    def test_half_an_answer_is_no_answer(self):
+        with self.assertRaisesRegex(RuntimeError, "broke off"):
+            self.send([self.chunk(("A red", False))])
+
+    def test_a_video_google_cannot_read_in_time_is_not_the_model_s_silence(self):
+        """The upload has its own 15 minutes; the user has to read that it was the video."""
+        import inspect
+        gemini_video = _comfy.load("gemini_video")
+        self.assertNotIn("raise TimeoutError", inspect.getsource(gemini_video))
+        late = RuntimeError("Gemini video processing timed out after 900 seconds.")
+        with mock.patch.object(self.mod, "gemini_video_part", side_effect=late), \
+                self.assertRaisesRegex(RuntimeError, "video processing timed out"):
+            with mock.patch("google.genai.Client", lambda **kw: SimpleNamespace(close=lambda: None)):
+                self.mod._send_gemini_native(
+                    base_url="", api_key="k", model="gemini-4-neon", messages=USER, sampling={}, output_format="text",
+                    stop_sequences=[], thinking_budget=0, thinking_level="high", timeout=120.0, video=object())
 
 
 class ClaudeTests(Live):
@@ -235,7 +259,7 @@ class ClaudeTests(Live):
         stream.__enter__.return_value.get_final_message.side_effect = httpx.ReadTimeout("timed out")
         client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: stream)))
         with mock.patch.object(self.mod, "_anthropic_client", return_value=client), contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(RuntimeError, "Anthropic sent nothing for 120 s"):
+            with self.assertRaisesRegex(RuntimeError, "Anthropic timed out: it sent nothing for 120 s"):
                 self.mod._send_anthropic("", "k", "claude-opus-5-6", USER, 100, [], 120.0, "low", False)
 
 
@@ -257,7 +281,7 @@ class ProgramTests(Live):
 
     def test_a_silent_program_is_ended(self):
         started = time.monotonic()
-        with self.assertRaisesRegex(RuntimeError, f"sent nothing for {WAIT:g} s"):
+        with self.assertRaisesRegex(RuntimeError, f"it sent nothing for {WAIT:g} s"):
             self.run_py("import time; time.sleep(30)", timeout=WAIT)
         self.assertLess(time.monotonic() - started, 8)
 

@@ -43,7 +43,7 @@ def gemini_video_part(client, types, video, fps, timeout):
                 raise RuntimeError(f"Unexpected Gemini video state: {state!r}")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError("Timed out waiting for Gemini video processing.")
+                raise RuntimeError("Timed out waiting for Gemini video processing.")
             time.sleep(min(2.0, remaining))
             uploaded = client.files.get(name=uploaded.name)
         if not uploaded.uri:

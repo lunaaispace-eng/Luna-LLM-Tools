@@ -178,14 +178,12 @@ def quality_settings(*, provider: str, model_name: str, quality: str) -> dict | 
 
 def thinking_levels(*, provider: str, model_name: str, server_url: str = "") -> dict:
     """The thinking levels this model has and the recommended one: {"options": [...], "recommended": "medium"}. No
-    options: the model has no control. The words are those of version 5: max and ultra, and off on a Claude model, came
-    to the node on 2026-12-29 and are not named here, because a caller of version 5 does not know them. "recommended" is a
-    valid choice too.
+    options: the model has no control. The words are those of version 5: max and ultra came to the node on 2026-12-29 and are
+    not named here, because a caller of version 5 does not know them. "recommended" is a valid choice too.
     "known": False is added when LM Studio does not list the model (its server is off): what a run gets is open then."""
     profile, record = _api()._local_facts(provider, model_name, server_url, wake=False)
     have = _api().rules.thinking(provider, model_name, profile=profile, reasoning=_api()._lm_reasoning(record))
-    newer = ("max", "ultra", *(("off",) if provider == "Anthropic" else ()))
-    return {"options": [x for x in have.options if x not in newer], "recommended": have.recommended,
+    return {"options": [x for x in have.options if x not in ("max", "ultra")], "recommended": have.recommended,
             **({"known": False} if record == {} else {})}
 
 
