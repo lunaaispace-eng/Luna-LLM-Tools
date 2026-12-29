@@ -119,6 +119,15 @@ class SentTests(Base):
                                              config.thinking_config.thinking_level)).upper(), level, model)
         self.assertIsNone(self.write("Gemini", "gemini-flash-latest")[0].config.thinking_config)
 
+    def test_claude_off_and_max(self):
+        """Haiku 5.5 is the one Claude whose thinking can be off: `disabled`, with the model's own effort."""
+        call = self.write("Anthropic", "claude-haiku-5-5", thinking="off")[0].calls[0]
+        self.assertEqual((call["thinking"], call["output_config"]), ({"type": "disabled"}, {"effort": "medium"}))
+        call = self.write("Anthropic", "claude-sonnet-5-6", thinking="off")[0].calls[0]
+        self.assertEqual((call["thinking"]["type"], call["output_config"]), ("adaptive", {"effort": "low"}))
+        call = self.write("Anthropic", "claude-opus-5-6", thinking="max")[0].calls[0]
+        self.assertEqual((call["thinking"]["type"], call["output_config"]), ("adaptive", {"effort": "max"}))
+
     def test_the_chosen_level_wins_over_the_old_widgets(self):
         body = self.write("OpenAI", "gpt-6.3-astra", thinking="high", quality="fast", reasoning_effort="low")[0].body
         self.assertEqual(body["reasoning_effort"], "high")
@@ -317,7 +326,8 @@ class AgreementTests(Base):
     """The record of a run, the console and the request name the same level."""
 
     LEVEL = {"OpenAI": lambda r: r.body.get("reasoning_effort"), "Grok (xAI)": lambda r: r.body.get("reasoning_effort"),
-             "Anthropic": lambda r: (r.calls[0].get("output_config") or {}).get("effort"),
+             "Anthropic": lambda r: "off" if (r.calls[0].get("thinking") or {}).get("type") == "disabled" else (
+                 r.calls[0].get("output_config") or {}).get("effort"),
              "Gemini": lambda r: r.config.thinking_config and r.config.thinking_config.thinking_level,
              "Gemini (Vertex)": lambda r: r.config.thinking_config and r.config.thinking_config.thinking_level}
 

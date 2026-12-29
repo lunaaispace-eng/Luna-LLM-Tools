@@ -69,7 +69,9 @@ class SubscriptionLevels(unittest.TestCase):
                                       ("gemini-helium", "xhigh", "gemini-helium-xhigh"),
                                       ("gemini-4-hydrogen", "xhigh", "gemini-4-hydrogen-high"),
                                       ("gemini-3.8-flash", "recommended", "gemini-3.8-flash-medium"),
-                                      ("gemini-3.1-pro", "recommended", "gemini-3.1-pro-high"),
+                                      ("gemini-3.1-pro", "recommended", "gemini-3.1-pro-low"),
+                                      ("claude-opus-5-5", "recommended", "claude-opus-5-5-medium"),
+                                      ("gpt-6-luna", "off", "gpt-6-luna-none"),
                                       ("gemini-3.8-flash-low", "high", "gemini-3.8-flash-high")):
             cmd, seconds, _ = self.run_cli("Gemini (Antigravity)", model, thinking)
             self.assertEqual(self.after(cmd, "--model"), slug)

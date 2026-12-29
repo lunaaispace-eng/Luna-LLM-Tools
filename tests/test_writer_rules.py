@@ -1,6 +1,6 @@
 """The one table for what every writer model takes (writer_rules.py).
 
-The expected values are typed from the makers' pages read on 2026-12-28, not from the code: which thinking levels a
+The expected values are typed from the makers' pages read on 2026-12-28 and 29, not from the code: which thinking levels a
 model has, which one is recommended, and what else goes out with a request.
 """
 import unittest
@@ -13,6 +13,8 @@ LMHX = (L, M, H, X)
 LMH = (L, M, H)
 ALL5 = (MIN, L, M, H, X)
 MLMH = (MIN, L, M, H)
+MAX, ULTRA = "max", "ultra"
+CLAUDE = (L, M, H, X, MAX)
 
 GLIMMER = {"family": "glimmer", "arch": "muse-glimmer", "reasoning_effort": "high"}
 QWEN = {"arch": "qwen4exp_q4_lite", "thinking": "on", "effort": "high"}
@@ -25,16 +27,18 @@ TABLE = [
     ("OpenAI", "gpt-6-sol", (OFF, *LMHX), M), ("OpenAI", "gpt-6-luna", (OFF, *LMHX), M),
     ("OpenAI", "gpt-5.6-sol", (OFF, *LMHX), M), ("OpenAI", "gpt-5.6-terra", (OFF, *LMHX), M),
     ("OpenAI", "gpt-5.6-luna", (OFF, *LMHX), M), ("OpenAI", "gpt-4o", (), ""), ("OpenAI", "gpt-4.1-mini", (), ""),
-    ("Codex (ChatGPT)", "gpt-6-luna", LMHX, M), ("Codex (ChatGPT)", "gpt-6.2-sol", LMHX, M),
-    ("Codex (ChatGPT)", "gpt-6.1-terra", LMHX, M), ("Codex (ChatGPT)", "gpt-5.6-luna", LMHX, M),
-    ("Anthropic", "claude-opus-5-6", LMHX, M), ("Anthropic", "claude-opus-5-5", LMHX, M),
-    ("Anthropic", "claude-sonnet-5-6", LMHX, M), ("Anthropic", "claude-haiku-5-5", LMHX, M),
-    ("Anthropic", "claude-sonnet-5-5", LMHX, H), ("Anthropic", "claude-fable-5-2", LMHX, H),
-    ("Anthropic", "claude-fable-5-1", LMHX, H), ("Anthropic", "claude-opus-5", LMHX, H),
-    ("Anthropic", "claude-sonnet-5", LMHX, H), ("Anthropic", "claude-opus-4-8", LMHX, H),
-    ("Anthropic", "claude-sonnet-4-6", LMH, H), ("Anthropic", "claude-opus-4-5-20251101", LMH, H),
+    ("Codex (ChatGPT)", "gpt-6.3-astra", (*LMHX, MAX, ULTRA), M), ("Codex (ChatGPT)", "gpt-6.2-sol", (*LMHX, MAX, ULTRA), M),
+    ("Codex (ChatGPT)", "gpt-6.1-terra", (*LMHX, MAX, ULTRA), M), ("Codex (ChatGPT)", "gpt-6-luna", (*LMHX, MAX), M),
+    ("Codex (ChatGPT)", "gpt-5.6-luna", (*LMHX, MAX), M), ("Codex (ChatGPT)", "gpt-5.5", LMHX, M),
+    ("Anthropic", "claude-opus-5-6", CLAUDE, M), ("Anthropic", "claude-opus-5-5", CLAUDE, M),
+    ("Anthropic", "claude-sonnet-5-6", CLAUDE, M), ("Anthropic", "claude-haiku-5-5", (OFF, *CLAUDE), M),
+    ("Anthropic", "claude-sonnet-5-5", CLAUDE, H), ("Anthropic", "claude-fable-5-2", CLAUDE, H),
+    ("Anthropic", "claude-fable-5-1", CLAUDE, H), ("Anthropic", "claude-opus-5", CLAUDE, H),
+    ("Anthropic", "claude-sonnet-5", CLAUDE, H), ("Anthropic", "claude-opus-4-8", CLAUDE, H),
+    ("Anthropic", "claude-sonnet-4-6", (L, M, H, MAX), H), ("Anthropic", "claude-opus-4-5-20251101", LMH, H),
     ("Anthropic", "claude-haiku-4-5", (), ""), ("Claude (Max)", "claude-haiku-4-5-20251001", (), ""),
-    ("Claude (Max)", "claude-sonnet-5-6", LMHX, M), ("Claude (Max)", "claude-fable-5-2", LMHX, H),
+    ("Claude (Max)", "claude-sonnet-5-6", CLAUDE, M), ("Claude (Max)", "claude-fable-5-2", CLAUDE, H),
+    ("Claude (Max)", "claude-opus-5-6", CLAUDE, M), ("Claude (Max)", "claude-haiku-5-5", CLAUDE, M),
     ("Gemini", "gemini-4-neon", LMHX, H), ("Gemini (Vertex)", "gemini-4-hydrogen", LMHX, H),
     ("Gemini", "gemini-helium", ALL5, H), ("Gemini", "gemini-4-carbon", LMH, M),
     ("Gemini (Vertex)", "gemini-4-argon", LMH, M), ("Gemini", "gemini-3.8-flash", LMH, M),
@@ -43,10 +47,13 @@ TABLE = [
     ("Gemini", "gemini-3-flash-preview", MLMH, H), ("Gemini", "gemini-3.5-flash-lite", MLMH, MIN),
     ("Gemini", "gemini-3.1-flash-lite", MLMH, MIN), ("Gemini", "gemini-flash-latest", LMH, ""),
     ("Gemini", "gemini-pro-latest", LMH, ""), ("Gemini", "gemma-4-31b-it", (), ""),
-    ("Gemini (Antigravity)", "gemini-4-neon", LMHX, H), ("Gemini (Antigravity)", "gemini-helium", LMHX, H),
-    ("Gemini (Antigravity)", "gemini-4-hydrogen", LMH, H), ("Gemini (Antigravity)", "gemini-4-carbon", LMH, M),
+    # Antigravity: `agy models` 1.6.4 and the start levels of the user's own app, 2026-12-29.
+    ("Gemini (Antigravity)", "gemini-4-neon", LMHX, H), ("Gemini (Antigravity)", "gemini-helium", LMHX, M),
+    ("Gemini (Antigravity)", "gemini-4-hydrogen", LMH, M), ("Gemini (Antigravity)", "gemini-4-carbon", LMH, M),
+    ("Gemini (Antigravity)", "claude-opus-5-5", (L, M, H, MAX), M), ("Gemini (Antigravity)", "claude-sonnet-5-5", (L, M, H, MAX), M),
+    ("Gemini (Antigravity)", "gpt-6.2-sol", (*LMHX, MAX), M), ("Gemini (Antigravity)", "gpt-6-luna", (OFF, *LMHX, MAX), M),
     ("Gemini (Antigravity)", "gemini-3.8-flash", LMH, M), ("Gemini (Antigravity)", "gemini-3.6-flash", LMH, M),
-    ("Gemini (Antigravity)", "gemini-3.1-pro", (L, H), H),
+    ("Gemini (Antigravity)", "gemini-3.1-pro", (L, H), L),
     ("Grok (xAI)", "grok-4.7", LMHX, L), ("Grok (xAI)", "grok-4.6", LMHX, L), ("Grok (xAI)", "grok-4.5", LMH, L),
     ("Grok (xAI)", "grok-4.3", (OFF, L, M), OFF), ("Grok (xAI)", "grok-4.20-multi-agent-0309", LMHX, L),
     ("Grok (xAI)", "grok-4.20-0309-reasoning", (), ""), ("Grok (xAI)", "grok-4.20-0309-non-reasoning", (), ""),
@@ -85,7 +92,7 @@ class TableTests(unittest.TestCase):
     def test_an_unknown_model_gets_its_providers_newest_rule(self):
         for provider, model, options, recommended in (
                 ("OpenAI", "gpt-9-new", LMHX, M), ("Codex (ChatGPT)", "gpt-9-new", LMHX, M),
-                ("Anthropic", "claude-opus-7", LMHX, M), ("Claude (Max)", "claude-nova-6", LMHX, M),
+                ("Anthropic", "claude-opus-7", CLAUDE, M), ("Claude (Max)", "claude-nova-6", CLAUDE, M),
                 ("Gemini", "gemini-5-x", LMH, M), ("Gemini (Antigravity)", "gemini-5-x", LMH, M),
                 ("Grok (xAI)", "grok-9", LMH, L), ("Grok (SuperGrok)", "grok-4.8", LMH, L)):
             with self.subTest(model=model):
@@ -117,6 +124,10 @@ class LevelTests(unittest.TestCase):
         self.assertIn("not on this model", note)
         self.assertEqual(self.level("Grok (xAI)", "grok-4.3", H)[0], M)
         self.assertEqual(self.level("Gemini", "gemini-4-carbon", X)[0], H)
+        level, note = self.level("OpenAI", "gpt-6.3-astra", MAX)
+        self.assertEqual((level, note), (X, "Max is not on this model. Extra high is used."))
+        self.assertEqual(self.level("Codex (ChatGPT)", "gpt-6-luna", ULTRA)[0], MAX)
+        self.assertEqual(self.level("Gemini (Antigravity)", "claude-opus-5-5", X)[0], H)
 
     def test_medium_is_high_where_only_low_and_high_exist(self):
         """Strata's own rule for Qwen4, and what Antigravity always did for 3.1 Pro."""
@@ -128,6 +139,10 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(level, L)
         self.assertIn("always thinks", note)
         self.assertEqual(self.level("Gemini", "gemini-helium", OFF)[0], MIN)
+        level, note = self.level("Anthropic", "claude-sonnet-5-6", OFF)
+        self.assertEqual(level, L)
+        self.assertIn("always thinks", note)
+        self.assertEqual(self.level("Claude (Max)", "claude-haiku-5-5", OFF)[0], L)
         level, note = self.level("Grok (xAI)", "grok-4.7", OFF)
         self.assertEqual(level, L)
         self.assertIn("Low is the least", self.r.sent("Grok (xAI)", "grok-4.7", OFF)["note"])
@@ -151,6 +166,7 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(w("Gemini (Antigravity)", "gemini-4-neon", X), {"reasoning_effort": X})
         self.assertEqual(w("Strata", "glimmer-ud-q4_k_xl", M), {"reasoning_effort": M})
         self.assertEqual(w("Gemini", "gemini-flash-latest", ""), {})
+        self.assertEqual(w("Anthropic", "claude-opus-5-6", MAX), {"reasoning_effort": MAX})
 
 
 class CardTests(unittest.TestCase):
@@ -162,9 +178,13 @@ class CardTests(unittest.TestCase):
                                       ("Gemini", "gemini-4-carbon", [L, M, H, H]), ("Gemini", "gemini-helium", [MIN, L, M, H]),
                                       ("Grok (xAI)", "grok-4.3", [OFF, L, M, M]), ("Grok (xAI)", "grok-4.7", [L, M, H, X]),
                                       ("Gemini (Antigravity)", "gemini-3.1-pro", [L, H, H, H]),
+                                      ("Anthropic", "claude-haiku-5-5", [L, M, H, X]), ("Codex (ChatGPT)", "gpt-6.2-sol", [L, M, H, X]),
+                                      ("Gemini (Antigravity)", "claude-opus-5-5", [L, M, H, MAX]),
+                                      ("Gemini (Antigravity)", "gpt-6-luna", [L, M, H, X]),
                                       ("Claude (Max)", "claude-haiku-4-5", ["", "", "", ""])):
             with self.subTest(model=model):
-                self.assertEqual(r.cards(r.thinking(provider, model)), dict(zip(("fast", "normal", "quality", "ultra"), want)))
+                self.assertEqual(r.cards(r.thinking(provider, model), provider),
+                                 dict(zip(("fast", "normal", "quality", "ultra"), want)))
         lm = r.thinking("LM Studio", "q", reasoning={"allowed_options": ["off", "on"]})
         self.assertEqual(list(r.cards(lm).values()), [OFF, "on", "on", "on"])
 
@@ -181,6 +201,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(f("Anthropic", "claude-fable-5-2", H, 4096), 64096)
         self.assertEqual(f("Grok (xAI)", "grok-4.7", L, 4096), 32096)
         self.assertEqual(f("OpenAI", "gpt-6.3-astra", X, 120000), 128000)
+        self.assertEqual(f("Anthropic", "claude-opus-5-6", MAX, 4096), 64096)
         self.assertEqual(f("OpenAI", "gpt-4o", "", 4096), 4096)  # it does not think, and stops at 16,384
         self.assertEqual(f("Anthropic", "claude-haiku-4-5", "", 4096), 4096)
         for provider in ("Gemini", "Gemini (Vertex)", "Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)",

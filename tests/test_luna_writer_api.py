@@ -83,6 +83,15 @@ class WriterApiTest(unittest.TestCase):
         saved = {"quality": "fast", "reasoning_effort": "high", "vision_mp": 0}
         self.assertEqual(self.api.legacy_thinking(provider="OpenAI", model_name="gpt-6.3-astra", saved=saved), "high")
 
+    def test_other_packs_keep_the_levels_they_know(self):
+        """Luna Director's list of 28 December has no max and no ultra and would refuse them; off is new on Claude."""
+        for provider, model, want in (("Anthropic", "claude-haiku-5-5", ["low", "medium", "high", "xhigh"]),
+                                      ("Codex (ChatGPT)", "gpt-6.2-sol", ["low", "medium", "high", "xhigh"]),
+                                      ("OpenAI", "gpt-6-luna", ["off", "low", "medium", "high", "xhigh"]),
+                                      ("Gemini (Antigravity)", "claude-opus-5-5", ["low", "medium", "high"])):
+            self.assertEqual(self.api.thinking_levels(provider=provider, model_name=model),
+                             {"options": want, "recommended": "medium"}, model)
+
     def test_the_rules_know_local_profiles(self):
         with mock.patch.object(self.api_node, "_strata_profile_cfg", return_value={"family": "glimmer", "reasoning_effort": "high"}):
             self.assertEqual(self.api.thinking_levels(provider="Strata", model_name="g")["recommended"], "high")

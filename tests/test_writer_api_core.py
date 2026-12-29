@@ -413,7 +413,8 @@ class WriterApiCoreTest(unittest.TestCase):
             "min_p", "repeat_penalty", "context_length", "unload_after_run", "asset_brief", "refs", "thinking"])
         level = schema.inputs[-1]
         self.assertEqual((level.default, level.optional), ("recommended", True))
-        self.assertEqual(level.options, ["recommended", "off", "on", "minimal", "low", "medium", "high", "xhigh"])
+        self.assertEqual(level.options, ["recommended", "off", "on", "minimal", "low", "medium", "high", "xhigh",
+                                         "max", "ultra"])
         refs = schema.inputs[-2]
         self.assertTrue(refs.optional)
         self.assertEqual(refs.get_io_type(), "LUNA_H3_REFS")

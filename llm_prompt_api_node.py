@@ -1347,7 +1347,7 @@ def _model_info(provider: str, model: str, server_url: str = "", own_sampling: b
         else:
             badges += [["vision", ""], ["video + audio", ""], ["thinking levels", "a"]]
     elif proto == "agy_cli":
-        badges += [["vision", ""], ["audio", ""], ["subscription", "b"]]
+        badges += [["vision", ""], *([["audio", ""]] if _api_takes_audio(provider, model) else []), ["subscription", "b"]]
     elif proto.endswith("_cli"):
         badges += [["vision", ""], ["subscription", "b"]]
     elif provider in ("Grok (xAI)", "OpenAI"):
@@ -1380,9 +1380,9 @@ def _model_info(provider: str, model: str, server_url: str = "", own_sampling: b
             "providers": {p: _provider_status(p, server_url if p == provider else "")["ok"] for p in PROVIDERS},
             "badges": badges, "lmstudio": lm, **({"sampling": sampling} if sampling else {}),
             "thinking": {"options": list(have.options), "recommended": have.recommended}, "sent": sent,
-            "levels": rules.cards(have),
+            "levels": rules.cards(have, provider),
             "takes_sampling": rules.takes_sampling(provider, model),
-            "audio": proto in AUDIO_PROTOCOLS and "gemma" not in name,
+            "audio": _api_takes_audio(provider, model),
             "hidden_count": len(hidden)}
 
 
@@ -2245,6 +2245,9 @@ def _anthropic_request(model: str, messages: list[dict], max_tokens: int, stop_s
     m = (model or "").lower()
     system, msgs = _anthropic_messages(messages, cache_system=enable_caching)
     effort = _anthropic_effort(m, reasoning_effort)
+    off = effort == "none"
+    if off:  # thinking is switched off by its own field; the effort still rules the answer
+        effort = rules.thinking("Anthropic", m).recommended
     tokens = rules.reply_limit("Anthropic", m, effort or "", int(max_tokens))
     req: dict[str, Any] = {"model": model, "max_tokens": tokens, "messages": msgs}
     if system is not None:
@@ -2253,7 +2256,7 @@ def _anthropic_request(model: str, messages: list[dict], max_tokens: int, stop_s
         req["stop_sequences"] = list(stop_sequences)
     if _ANTHROPIC_ADAPTIVE_RE.match(m):
         # Thinking runs on these models anyway; "summarized" makes it readable for the node face.
-        req["thinking"] = {"type": "adaptive", "display": "summarized"}
+        req["thinking"] = {"type": "disabled"} if off else {"type": "adaptive", "display": "summarized"}
     if effort:
         req["output_config"] = {"effort": effort}
     if _ANTHROPIC_FALLBACK_RE.match(m):
@@ -2758,10 +2761,10 @@ def _send_grok_cli(model: str, messages: list[dict], timeout: float, reasoning_e
 
 def _agy_slug(model: str, reasoning_effort: str) -> str:
     """agy's model name: the level rides in it (gemini-3.8-flash-low / -medium / -high), so there is always one."""
-    base = re.sub(r"-(low|medium|high|xhigh)$", "", model)
+    base = re.sub(r"-(low|medium|high|xhigh|max|none)$", "", model)
     e = (reasoning_effort or "").lower()
-    chosen = {"none": "off", "default": "", "max": "xhigh"}.get(e, e)
-    return f"{base}-{rules.resolve(rules.thinking('Gemini (Antigravity)', base), chosen)[0] or 'low'}"
+    level = rules.resolve(rules.thinking("Gemini (Antigravity)", base), {"none": "off", "default": ""}.get(e, e))[0]
+    return f"{base}-{'none' if level == 'off' else level or 'low'}"
 
 
 # Keys that would put agy on a paid key instead of the Gemini login.
@@ -3335,10 +3338,11 @@ _AUDIO_MAX_SECONDS = 15 * 60  # Gemini's limit for all audio in one prompt
 
 
 def _api_takes_audio(provider: str, model_name: str) -> bool:
-    """The route takes sound: its protocol is in AUDIO_PROTOCOLS and the model is no Gemma (write_prompt_api
-    refuses audio otherwise)."""
+    """The route takes sound: its protocol is in AUDIO_PROTOCOLS and the model is a Gemini, no Gemma and none of
+    Antigravity's Claude and GPT models (write_prompt_api refuses audio otherwise)."""
     cfg = PROVIDERS.get(provider) or {}
-    return cfg.get("native_protocol") in AUDIO_PROTOCOLS and "gemma" not in (model_name or "").lower()
+    name = (model_name or "").lower()
+    return cfg.get("native_protocol") in AUDIO_PROTOCOLS and "gemma" not in name and not name.startswith(("claude", "gpt"))
 
 
 def _refs_sounds_encode_note(sounds) -> str:
@@ -3559,6 +3563,9 @@ def write_prompt_api(
             "providers or disconnect the audio input.")
     if audio_clips and "gemma" in (model_name or "").lower():
         raise ValueError("Gemma on the Gemini API does not take audio; pick a Gemini model.")
+    if audio_clips and not _api_takes_audio(provider, model_name):
+        raise ValueError(f"{model_name} cannot take audio on {provider}; pick one of its Gemini models or disconnect the "
+                         "audio input.")
     # The level: one answer for the request, the console, the node face and Luna Director.
     profile, lm_record = _local_facts(provider, model_name, server_url)
     have = rules.thinking(provider, model_name, profile=profile, reasoning=_lm_reasoning(lm_record))

@@ -3,7 +3,7 @@
 The senders of Luna-LLMPromptAPI, the node's face, luna_writer_api and Luna Director ask this module and nothing else,
 so the screen, the log and the request cannot disagree. No torch, no ComfyUI, no network here.
 
-The values are the makers' own recommendations, read on 2026-12-28:
+The values are the makers' own recommendations, read on 2026-12-28 and 29:
   OpenAI     developers.openai.com/api/docs/guides/reasoning, .../prompt-caching; Codex's own model list
   Anthropic  platform.claude.com/docs/en/build-with-claude/effort, .../prompt-caching, .../vision
   Google     aistudio.google.com/docs/thinking, .../prompting-strategies, .../caching, the Gemini 4 and 3.8 guides;
@@ -16,11 +16,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh")
+LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 ON = "on"  # LM Studio models that only know off and on
 RECOMMENDED = "recommended"
 NAMES = {"off": "Off", "on": "On", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
-         "xhigh": "Extra high"}
+         "xhigh": "Extra high", "max": "Max", "ultra": "Ultra"}
 
 GOOGLE = ("Gemini", "Gemini (Vertex)")  # Google's own API: thinking_level
 _CLIS = ("Claude (Max)", "Codex (ChatGPT)", "Grok (SuperGrok)", "Gemini (Antigravity)")
@@ -39,8 +39,9 @@ class Thinking:
 
 
 _NONE = Thinking()
-_L, _M, _H, _X = "low", "medium", "high", "xhigh"
+_L, _M, _H, _X, _MAX = "low", "medium", "high", "xhigh", "max"
 _LMH, _LMHX = (_L, _M, _H), (_L, _M, _H, _X)
+_TO_MAX = (*_LMHX, _MAX)
 
 _OPENAI = [
     (r"^(gpt-4|gpt-3|chatgpt)", _NONE),
@@ -49,13 +50,22 @@ _OPENAI = [
     (r"^gpt-(5\.|6-(sol|luna))", Thinking(("off", *_LMHX), _M)),
     (r"", Thinking(_LMHX, _M)),
 ]
-# "max" exists on most of them too. Anthropic keeps it for measuring a model's ceiling, so it is not offered.
+# Codex's own model list (0.180.0, 2026-12-29). OpenAI's API takes max for Astra on Responses alone; the node asks Chat
+# Completions. Codex's "persistent" is for one task of up to 24 hours and is not offered.
+_CODEX = [
+    (r"^gpt-(6(\.\d)?|5\.6)-luna", Thinking(_TO_MAX, _M)),
+    (r"^gpt-6(\.\d)?-(astra|sol|terra)", Thinking((*_TO_MAX, "ultra"), _M)),
+    *_OPENAI,
+]
+# Every model from 4.7 on takes xhigh and max. Only Haiku 5.5 can stop thinking altogether.
 _CLAUDE = [
     (r"^claude-(\d|instant)|^claude-(haiku|sonnet)-4-5|^claude-(opus|sonnet)-4-?[01]?($|-2)|^claude-haiku-4", _NONE),
-    (r"^claude-(opus-4-[56]|sonnet-4-6)", Thinking(_LMH, _H)),
-    (r"^claude-(fable|mythos)", Thinking(_LMHX, _H)),
-    (r"^claude-(opus-4|opus-5(?!-\d(?!\d))|sonnet-5(?!-[6-9](?!\d)))", Thinking(_LMHX, _H)),
-    (r"", Thinking(_LMHX, _M)),
+    (r"^claude-opus-4-5", Thinking(_LMH, _H)),
+    (r"^claude-(opus|sonnet)-4-6", Thinking((*_LMH, _MAX), _H)),
+    (r"^claude-(fable|mythos)", Thinking(_TO_MAX, _H)),
+    (r"^claude-(opus-4|opus-5(?!-\d(?!\d))|sonnet-5(?!-[6-9](?!\d)))", Thinking(_TO_MAX, _H)),
+    (r"^claude-haiku-5-5", Thinking(("off", *_TO_MAX), _M)),
+    (r"", Thinking(_TO_MAX, _M)),
 ]
 _GEMINI = [
     (r"gemma|image|banana|^gemini-[12]", _NONE),
@@ -69,6 +79,18 @@ _GEMINI = [
     (r"^gemini-3[.\d]*-pro", Thinking(_LMH, _H)),
     (r"", Thinking(_LMH, _M)),  # Carbon, Argon, 3.7 and 3.8 Flash, and whatever comes next
 ]
+# Antigravity: the level rides in agy's model name (`agy models` 1.6.4). It starts on the levels of the user's own app
+# (2026-12-29), which are not always Google's: Helium and Hydrogen on medium there, on high on the API.
+_AGY = [
+    (r"gemma|image|banana", _NONE),
+    (r"^claude", Thinking((*_LMH, _MAX), _M)),
+    (r"^gpt-.*luna", Thinking(("off", *_TO_MAX), _M)),
+    (r"^gpt", Thinking(_TO_MAX, _M)),
+    (r"^gemini-4-neon", Thinking(_LMHX, _H)),
+    (r"helium", Thinking(_LMHX, _M)),
+    (r"^gemini-3[.\d]*-pro", Thinking((_L, _H), _L)),
+    (r"", Thinking(_LMH, _M)),
+]
 # Grok is only usable with as little thinking as xAI allows (the user, 2026-12-28). xAI's own default is high (4.3:
 # low). "none" exists on 4.3 alone; 4.5, 4.6 and 4.7 answer it with a 400.
 _GROK = [
@@ -78,8 +100,8 @@ _GROK = [
     (r"^grok-4\.[67]", Thinking(_LMHX, _L)),
     (r"", Thinking(_LMH, _L)),
 ]
-_TABLES = {"OpenAI": _OPENAI, "Codex (ChatGPT)": _OPENAI, "Anthropic": _CLAUDE, "Claude (Max)": _CLAUDE,
-           "Gemini": _GEMINI, "Gemini (Vertex)": _GEMINI, "Gemini (Antigravity)": _GEMINI,
+_TABLES = {"OpenAI": _OPENAI, "Codex (ChatGPT)": _CODEX, "Anthropic": _CLAUDE, "Claude (Max)": _CLAUDE,
+           "Gemini": _GEMINI, "Gemini (Vertex)": _GEMINI, "Gemini (Antigravity)": _AGY,
            "Grok (xAI)": _GROK, "Grok (SuperGrok)": _GROK}
 
 
@@ -121,24 +143,21 @@ def thinking(provider: str, model: str, *, profile: dict | None = None, reasonin
     if provider == "LM Studio":
         return _lm_studio(reasoning)
     found = next((row for pattern, row in _TABLES.get(provider, [(r"", _NONE)]) if re.search(pattern, name)), _NONE)
-    if provider == "Codex (ChatGPT)" and found.options:
+    if provider in ("Codex (ChatGPT)", "Claude (Max)"):  # neither program has a word for off
         return Thinking(tuple(x for x in found.options if x != "off"), found.recommended)
-    if provider == "Gemini (Antigravity)" and found.options:
-        # The level rides in agy's model name: no -minimal, -xhigh on Neon and Helium only, 3.1 Pro has -low and -high.
-        options = tuple(x for x in found.options if x != "minimal" and (x != _X or "hydrogen" not in name))
-        if re.search(r"^gemini-3[.\d]*-pro", name):
-            options = (_L, _H)
-        return Thinking(options, found.recommended if found.recommended in options else _L)
     return found
 
 
 CARDS = ("fast", "normal", "quality", "ultra")
 
 
-def cards(options: Thinking) -> dict[str, str]:
+def cards(options: Thinking, provider: str = "") -> dict[str, str]:
     """What the four cards on the node's face send: the model's first four levels, lowest first, the last one repeated
-    where it has fewer. The rest (extra high next to off) is in the node's settings panel."""
+    where it has fewer. The rest is in the node's settings panel, also off on the one Claude and on Antigravity's Luna,
+    whose four cards start at low like their neighbours'."""
     have = options.options
+    if provider in ("Anthropic", "Gemini (Antigravity)"):
+        have = tuple(x for x in have if x != "off")
     return {card: (have[min(i, len(have) - 1)] if have else "") for i, card in enumerate(CARDS)}
 
 
@@ -189,7 +208,7 @@ def takes_sampling(provider: str, model: str) -> bool:
     return False
 
 
-_ROOM = {_H: 60000, _X: 60000}   # thinking counts against the reply limit: OpenAI "at least 25,000", Anthropic 64,000
+_ROOM = {_H: 60000, _X: 60000, _MAX: 60000}   # thinking counts against the reply limit: OpenAI "at least 25,000", Anthropic 64,000
 _ROOM_ELSE = 28000
 _MOST = 128000
 _STRATA_BUDGET = {_L: 2048, _H: 4096, _X: 8192}  # the user, 2026-12-12; Strata closes Qwen4's thinking there

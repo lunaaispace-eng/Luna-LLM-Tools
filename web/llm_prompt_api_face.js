@@ -53,7 +53,8 @@ const LEVELS = [
 ];
 
 const REC = "recommended";   // stored for the level the model's maker recommends, so it follows the model
-const LEVEL_NAMES = { off: "off", on: "on", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "extra high" };
+const LEVEL_NAMES = { off: "off", on: "on", minimal: "minimal", low: "low", medium: "medium", high: "high",
+    xhigh: "extra high", max: "max", ultra: "ultra" };
 // Stored for old workflows only: `thinking` replaced the first four, the rest the node decides by itself.
 const RETIRED = new Set(["quality", "reasoning_effort", "gemini_thinking_level", "gemini_thinking_budget",
     "enable_caching", "timeout_seconds", "disable_thinking"]);

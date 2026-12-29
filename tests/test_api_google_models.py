@@ -137,6 +137,21 @@ class Gemini4LevelsTest(unittest.TestCase):
         self.assertEqual(slug("gemini-4-carbon", "medium"), "gemini-4-carbon-medium")
         self.assertEqual(slug("gemini-3.1-pro", "medium"), "gemini-3.1-pro-high")
         self.assertEqual(slug("gemini-3.8-flash-low", "none"), "gemini-3.8-flash-low")
+        # Its Claude and GPT models (`agy models` 1.6.4): max on all four, none on Luna alone, no xhigh on Claude.
+        self.assertEqual(slug("claude-opus-5-5", "max"), "claude-opus-5-5-max")
+        self.assertEqual(slug("claude-opus-5-5", "xhigh"), "claude-opus-5-5-high")
+        self.assertEqual(slug("claude-sonnet-5-5-max", "low"), "claude-sonnet-5-5-low")
+        self.assertEqual(slug("gpt-6.2-sol", "xhigh"), "gpt-6.2-sol-xhigh")
+        self.assertEqual(slug("gpt-6-luna", "none"), "gpt-6-luna-none")
+
+    def test_antigravity_s_other_models_get_no_sound(self):
+        """Only its Gemini models are known to hear."""
+        for model, hears in (("gemini-4-neon", True), ("claude-opus-5-5", False), ("gpt-6-luna", False)):
+            self.assertIs(self.mod._api_takes_audio("Gemini (Antigravity)", model), hears, model)
+        clip = {"waveform": __import__("torch").zeros(1, 1, 800), "sample_rate": 8000}
+        with self.assertRaisesRegex(ValueError, "cannot take audio"):
+            self.mod.write_prompt_api(provider="Gemini (Antigravity)", model_name="claude-opus-5-5", user_prompt="x",
+                                      audio=clip)
         self.assertEqual(self._levels_agy("gemini-4-neon"), ["low", "medium", "high", "xhigh"])
         self.assertEqual(self._levels_agy("gemini-4-hydrogen"), ["low", "medium", "high", "high"])
 
