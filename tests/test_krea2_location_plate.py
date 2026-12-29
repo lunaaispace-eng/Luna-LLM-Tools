@@ -1,9 +1,9 @@
-"""Krea 2 Location Plate preset (2026-12-16): listed by the writers, and it carries the plate rules.
+"""Krea 2 Location Plate preset: listed by the writers, and it carries the plate rules.
 
-A location plate is a reference for video: the video model brings to life whatever the picture shows. In Ashes in Bloom
-the word "embers" in plate prompts became open fires on the floor, and the video model ignored "no flame". So the
-plate is empty and still, nothing that moves or burns is written unless the user names it, and nothing kept out is
-named, not even with "no" or "without".
+A location plate is a picture worth looking at that may also open a film. The video model brings to life whatever the
+picture shows: in Ashes in Bloom the word "embers" in plate prompts became open fires on the floor. So nothing that
+burns, falls, drifts or breathes is written unless the user names it, and nothing kept out is named, not even with "no"
+or "without". What the user does name, people, rain and fire included, is in the picture (the user, 2026-12-30).
 """
 
 import re
@@ -17,71 +17,81 @@ TITLE = "Krea 2 Location Plate"
 class Krea2LocationPlateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.presets = _comfy.load("llm_prompt_node").load_system_prompts()
+        cls.text = _comfy.load("llm_prompt_node").load_system_prompts().get(TITLE, "")
 
-    def _example(self):
-        text = self.presets[TITLE]
-        return text.split("Output —\n", 1)[1].split("\n\n## Output contract", 1)[0]
+    def _examples(self):
+        # The place alone, then the place with snow, a lamp, a fire and people named.
+        parts = [p.lstrip("\r\n").splitlines()[0].strip() for p in self.text.split("Output —")[1:]]
+        self.assertEqual(len(parts), 2)
+        return parts
 
     def test_listed(self):
-        self.assertIn(TITLE, self.presets)
+        self.assertTrue(self.text)
+        self.assertFalse(self.text.startswith("---"))
 
-    def test_fixed_rules_present(self):
-        text = self.presets[TITLE]
-        for rule in ("A realistic photograph of an empty", "eye level", "three-quarter angle", "deep focus",
-                     "One light per plate", "Never name a thing", "leave the people and their action out",
-                     "to the horizon", "Straight verticals, a level camera", "## Safety"):
+    def test_named_is_in_and_unnamed_stays_out(self):
+        for rule in ("What the user names is in the picture.",
+                     "What the user does not name stays out when it burns, falls, drifts or breathes.",
+                     'write nothing about it, not even with "no" or "without"',
+                     "A lamp, a candle or a fire lights the place only when the user names it."):
             with self.subTest(rule=rule):
-                self.assertIn(rule, text)
+                self.assertIn(rule, self.text)
 
-    def test_worked_example_is_still_and_empty(self):
-        # The example is what writers copy: nothing in it may burn, move, glow, hold a person or name a dish.
-        example = self._example().lower()
-        self.assertTrue(example.startswith("a realistic photograph of an empty"))
+    def test_named_things_are_written_in_full(self):
+        for thing in ("**Rain, snow, fog, wind**", "**Fire, candles, lamps**", "**People**",
+                      "**Animals, boats, vehicles**", "Everyone is clothed."):
+            with self.subTest(thing=thing):
+                self.assertIn(thing, self.text)
+
+    def test_the_picture_has_depth_light_and_use(self):
+        for rule in ("**Three depths.**", "**One strong light.**", "how far its light reaches", "no bench, table or quay",
+                     "at eye level", "One continuous paragraph in the present tense, 240 to 340 words"):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, self.text)
+
+    def test_style_gives_colour_light_and_treatment_only(self):
+        # The user's saved Krea workflow carries a fashion style at strength 1.
+        self.assertIn("Take its colours, its light and its photographic treatment.", self.text)
+        self.assertIn("Ignore clothing, make-up, poses and people in it.", self.text)
+        self.assertIn("It never changes the place or what the user named.", self.text)
+
+    def test_age_sentences(self):
+        self.assertIn("Never write or imply any sexual content involving minors. "
+                      "Adult content should always refer to adults, 18+.", self.text)
+
+    def test_place_example_burns_moves_and_holds_nobody(self):
+        # The example is what writers copy: the place alone, so nothing unnamed may burn, move or walk in.
+        example = self._examples()[0].lower()
         for word in ("fire", "flame", "candle", "ember", "coal", "spark", "smoke", "steam", "mist", "fog", "haze",
-                     "glow", "flicker", "plate", "reference", "person", "people", "woman", "figure", "silhouette",
-                     "crowd"):
+                     "glow", "flicker", "lamp", "person", "people", "woman", "figure", "silhouette", "crowd", "beam of"):
             with self.subTest(word=word):
                 self.assertNotIn(word, example)
-        for word in ("no", "without", "man"):
+        self.assertIsNone(re.search(r"\bman\b", example))
+
+    def test_named_example_has_everything_the_user_named(self):
+        example = self._examples()[1]
+        for word in ("heavy snow", "The one lamp", "the stove burns", "The two travellers", "A man", "A woman"):
             with self.subTest(word=word):
-                self.assertIsNone(re.search(rf"\b{word}\b", example))
+                self.assertIn(word, example)
 
-    def test_light_sources_only_when_named(self):
-        # Review 2026-12-16: "lamps the user names or the place needs" let a writer add lanterns or torches to a night
-        # place, and the video model makes those flames.
-        text = self.presets[TITLE]
-        self.assertNotIn("or the place needs", text)
-        self.assertIn("lamps, lanterns, torches", text)
-        self.assertIn("falls from outside the frame", text)
+    def test_examples_keep_the_form(self):
+        for i, example in enumerate(self._examples()):
+            with self.subTest(example=i):
+                self.assertTrue(example.startswith("A cinematic photograph of "))
+                self.assertTrue(240 <= len(example.split()) <= 340, len(example.split()))
+                self.assertIn("28mm lens, deep focus from", example)
+                self.assertTrue(example.endswith("rich natural contrast, fine sharp texture, true colour."))
+                # Named to be kept out, or the task's own labels: Krea could draw them.
+                self.assertIsNone(re.search(r"\b(no|without|plate|reference|video)\b", example.lower()))
 
-    def test_light_shows_where_it_lands(self):
-        # Review 2026-12-16: "a soft shaft falling" teaches a visible beam, which comes with dust or haze in the air.
-        self.assertIn("never as beams or rays in the air", self.presets[TITLE])
-        example = self._example().lower()
-        self.assertNotIn("shaft", example)
-        self.assertIsNone(re.search(r"\brays?\b", example))
+    def test_a_worn_step_is_not_called_hollow(self):
+        # Krea drew "worn hollow" as a doorstep with a hole in it (2026-12-29).
+        self.assertIn("A step called hollow is drawn with a hole.", self.text)
+        for example in self._examples():
+            self.assertNotIn("hollow", example.lower())
 
     def test_output_never_names_the_task(self):
-        # The spec: the word "plate" never in the output (Krea could draw a dish); nor the task's other labels.
-        self.assertIn('Never write "plate", "location plate", "reference" or "video" in the prompt', self.presets[TITLE])
-
-    def test_user_viewpoint_replaces_only_what_it_names(self):
-        # Review 2026-12-16: a user's position must not drop "wide" and "eye level", and a view that looks up or down
-        # must not be told "a level camera".
-        text = self.presets[TITLE]
-        self.assertIn("replaces only what it names", text)
-        self.assertIn('drops "a level camera"', text)
-
-    def test_style_is_ignored(self):
-        # Ruling 2026-12-16: the saved Krea workflow carries a fashion style at strength 1; like the Character Sheet,
-        # the plate ignores the style.
-        text = self.presets[TITLE]
-        self.assertIn("it is ignored", text)
-        self.assertNotIn("may set the palette", text)
-
-    def test_no_frontmatter_in_text(self):
-        self.assertFalse(self.presets[TITLE].startswith("---"))
+        self.assertIn('Never write "plate", "reference" or "video".', self.text)
 
 
 if __name__ == "__main__":
