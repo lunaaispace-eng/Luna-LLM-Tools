@@ -19,35 +19,8 @@ const PROVIDERS = {
         liveModels: true,
         needsAuth: true,
         envVar: "GEMINI_API_KEY",
-        // Current Gemini API models (late 2025 / early 2026) — verified at
-        // https://ai.google.dev/gemini-api/docs/models. The live /v1/models
-        // query returns the user's full account-accessible list once an API
-        // key is set.
         // Kept in step with the Python fallback_models list.
-        fallback: [
-            // Gemini 4 (2026-12-04); gemini-4-argon is deprecated (answered by
-            // gemini-4-carbon from 2026-12-15), so it is not listed.
-            "gemini-4-neon",
-            "gemini-4-hydrogen",
-            "gemini-4-carbon",
-            "gemini-helium",
-            // Gemini 3 series — all verified callable 2026-08-31;
-            // 3.8-flash added 2026-10-04. 3.7-flash, 3.5-flash and
-            // 3.1-flash-lite-preview removed 2026-10-12 (served by newer models).
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.1-pro-preview",
-            "gemini-3.5-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-3.1-flash-lite",
-            // Rolling aliases — never go stale.
-            "gemini-pro-latest",
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            // gemini-2.5-* removed 2026-08-31: ListModels still advertises
-            // them but generateContent 404s ("no longer available to new
-            // users") for pro, flash AND flash-lite.
-        ],
+        fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-helium", "gemini-3.5-flash-lite"],
     },
     // Vertex express key: it cannot list models, so the list is fixed (Python side).
     "Gemini (Vertex)": {
@@ -55,56 +28,23 @@ const PROVIDERS = {
         liveModels: false,
         needsAuth: true,
         envVar: "VERTEX_API_KEY",
-        fallback: [
-            "gemini-4-neon",
-            "gemini-4-hydrogen",
-            "gemini-4-carbon",
-            "gemini-4-argon",
-            "gemini-helium",
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-pro-preview",
-            "gemini-3.1-flash-lite",
-            "gemini-3-flash-preview",
-        ],
+        fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-helium", "gemini-3.5-flash-lite"],
     },
     "Grok (xAI)": {
         defaultUrl: "https://api.x.ai/v1",
         liveModels: true,
         needsAuth: true,
         envVar: "XAI_API_KEY",
-        // Kept in step with the Python fallback_models list. grok-3 was
-        // dropped from xAI's model list (2026-08-29) and was still here.
-        fallback: [
-            "grok-4.7",
-            "grok-4.6",
-            "grok-4.5",
-            "grok-4.3",
-            "grok-4.20-0309-non-reasoning",
-        ],
+        // Kept in step with the Python fallback_models list.
+        fallback: ["grok-4.7", "grok-4.3"],
     },
     "OpenAI": {
         defaultUrl: "https://api.openai.com/v1",
         liveModels: true,
         needsAuth: true,
         envVar: "OPENAI_API_KEY",
-        // No-key fallback only — the live query returns ~124 models. Kept to
-        // the GPT-5.6 + GPT-6 families deliberately; see STATUS.md 2026-08-31
-        // and 2026-10-04.
-        fallback: [
-            "gpt-6.3-astra",
-            "gpt-6.2-astra",
-            "gpt-6.2-sol",
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6-luna",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-        ],
+        // Kept in step with the Python fallback_models list.
+        fallback: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
     },
     // The Anthropic API (Claude on the user's API key); the live list is filtered to the 5 family server-side.
     "Anthropic": {
@@ -113,8 +53,7 @@ const PROVIDERS = {
         needsAuth: true,
         envVar: "ANTHROPIC_API_KEY",
         // Kept in step with the Python fallback_models list.
-        fallback: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-5",
-            "claude-opus-5-5"],
+        fallback: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
     },
     // Local models through LM Studio's server; the list comes from the server route.
     "LM Studio": {
@@ -138,22 +77,21 @@ const PROVIDERS = {
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5-5",
-            "claude-opus-5-5"],
+        fallback: ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
     },
     "Codex (ChatGPT)": {
         defaultUrl: "",
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-5.6-luna"],
+        fallback: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
     },
     "Grok (SuperGrok)": {
         defaultUrl: "",
         liveModels: false,
         needsAuth: false,
         envVar: null,
-        fallback: ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"],
+        fallback: ["grok-4.7", "grok-4.7-build-fast"],
     },
     "Gemini (Antigravity)": {
         defaultUrl: "",
@@ -161,7 +99,7 @@ const PROVIDERS = {
         needsAuth: false,
         envVar: null,
         fallback: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-helium",
-            "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-pro"],
+            "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-sol", "gpt-6-luna"],
     },
     "Custom": {
         defaultUrl: "",
@@ -180,7 +118,7 @@ const PROVIDERS = {
 
 // Patterns mirroring the Python-side classification — keep these in sync.
 const NON_CHAT_PATTERN = /(embed|whisper|tts|audio|imagen|image-gen|dall-e|dalle|gpt-image|veo|omni|video-gen|imagine-image|imagine-video|moderation|search|grounding|sora|realtime|transcribe|codex|davinci|babbage|instruct|robotics|computer-use)/i;
-const VISION_PATTERN = /(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|grok-4|grok-2-vision|o1|o3|claude|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|intern.?vl|pixtral|paligemma|gemma)/i;
+const VISION_PATTERN = /(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|gpt-[5-9]|grok-4|grok-2-vision|o1|o3|claude|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|intern.?vl|pixtral|paligemma|gemma)/i;
 const MULTIMODAL_PATTERN = /(multimodal|gemini-2|gemini-3|gpt-4o-audio|video|audio.?input)/i;
 
 function classifyCapability(modelId) {

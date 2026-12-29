@@ -74,14 +74,16 @@ class ApiModelsTest(unittest.TestCase):
         self.assertEqual(self.mod._check_load()["gemini-3.8-flash"]["status"], "ok")
 
     def test_list_hides_dead_routed_and_image_models(self):
-        self._check({"gemini-2.5-flash": 404, "gemini-3.7-flash": "gemini-3.8-flash",
-                     "gemini-3.8-flash": "gemini-3.8-flash"})
-        live = ["gemini-2.5-flash", "gemini-3.7-flash", "gemini-3.8-flash",
-                "gemini-nano-banana-2.1", "gemma-4-31b-it"]
+        self._check({"gemini-2.5-flash": 404, "gemini-4-carbon": "gemini-4-neon", "gemini-4-neon": "gemini-4-neon"})
+        live = ["gemini-2.5-flash", "gemini-4-carbon", "gemini-4-neon", "gemini-nano-banana-2.1", "gemma-4-31b-it"]
         with mock.patch.object(self.mod, "_fetch_models_from_server", return_value=live), \
              mock.patch.object(self.mod, "_resolve_api_key", return_value="k"):
             models = self.mod._get_models_for_provider("Gemini")
-        self.assertEqual(models, ["gemini-3.8-flash", "gemma-4-31b-it"])
+        self.assertEqual(models, ["gemini-4-neon", "gemma-4-31b-it"])
+
+    def test_the_list_filter_knows_that_gpt_and_grok_see(self):
+        for model in ("gpt-6-luna", "gpt-6.3-astra", "grok-4.7", "claude-opus-5-6", "gemini-helium"):
+            self.assertNotEqual(self.mod._classify_capability(model), "text", model)
 
     def test_served_model_marks_rerouted(self):
         with contextlib.redirect_stdout(io.StringIO()):

@@ -33,23 +33,14 @@ class GoogleModelsTest(unittest.TestCase):
 
     def test_vertex_lists_gemini_4_first_neon_on_top(self):
         models = self._list(V)
-        self.assertEqual(models[:4], GEMINI_4 + ["gemini-4-argon"])
-        for m in ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
-                  "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview"):
-            self.assertIn(m, models)
+        self.assertEqual(models, GEMINI_4 + ["gemini-helium", "gemini-3.5-flash-lite"])
 
-    def test_vertex_drops_3_6_and_3_7_on_their_retirement_day(self):
-        self.assertIn("gemini-3.7-flash", self._list(V, today="2027-01-27"))
-        after = self._list(V, today="2027-01-28")
-        self.assertNotIn("gemini-3.7-flash", after)
-        self.assertNotIn("gemini-3.6-flash", after)
-        self.assertIn("gemini-3.8-flash", after)
-
-    def test_gemini_api_hides_argon_from_15_december(self):
-        live = ["gemini-4-argon", "gemini-4-carbon", "gemini-3.8-flash"]
-        self.assertIn("gemini-4-argon", self._list(G, today="2026-12-14", live=live))
-        self.assertNotIn("gemini-4-argon", self._list(G, today="2026-12-15", live=live))
-        self.assertEqual(self.mod.PROVIDERS[G]["fallback_models"][:3], GEMINI_4)
+    def test_no_model_whose_end_is_announced_is_listed(self):
+        """Also before its day: the user does not want it (2026-12-29)."""
+        for provider, ending in self.mod._GOOGLE_RETIREMENTS.items():
+            live = [*ending, *GEMINI_4]
+            with mock.patch.dict(self.mod.PROVIDERS[provider], {"fallback_models": live}):
+                self.assertEqual(self._list(provider, today="2026-12-01", live=live), GEMINI_4, provider)
 
     def test_a_saved_retired_model_runs_on_the_replacement(self):
         calls = []
@@ -62,8 +53,7 @@ class GoogleModelsTest(unittest.TestCase):
             self.mod.write_prompt_api(provider=V, model_name="gemini-3.7-flash", user_prompt="x", quality="fast")
         self.assertEqual(calls[0]["model"], "gemini-4-hydrogen")
         self.assertEqual(calls[0]["thinking_level"], "low")
-        # The validation list keeps the old name, so the saved workflow still loads.
-        self.assertIn("gemini-3.7-flash", self.mod.PROVIDERS[V]["fallback_models"])
+        self.assertIs(self.mod.LLMPromptAPINode.validate_inputs(model_name="gemini-3.7-flash"), True)
 
     def test_antigravity_lists_gemini_4(self):
         self.assertEqual(self.mod.PROVIDERS[A]["fallback_models"][:3], GEMINI_4)

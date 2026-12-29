@@ -148,6 +148,53 @@ def thinking(provider: str, model: str, *, profile: dict | None = None, reasonin
     return found
 
 
+# Which names a dropdown shows (the user, 2026-12-29): the newest version of each kind, an older one when it is cheaper, none
+# whose end is announced. Prices per 1M tokens in / out: grok-4.3 1.25 / 2.50, grok-4.7 2 / 6.
+CHEAPER = ("grok-4.3",)
+# Out whole: Hydrogen is newer than the 3 line's Flash and Pro and costs the same or less, Carbon replaced Argon, 2.5 and the
+# grok-build / grok-code names ended, and nobody can say which model stands behind "-latest".
+_NOT_LISTED = re.compile(r"-latest$|^gemini-[12]|^gemini-3[.\d]*-(flash(?!-lite)|pro)|^gemini-4-argon|^grok-(build|code)")
+_VERSIONED = (
+    re.compile(r"^claude-(?P<kind>[a-z]+)-(?P<v>\d(?:-\d{1,2})?)(?:-\d{8})?$"),
+    re.compile(r"^gpt-(?P<v>\d+(?:\.\d+)?)-(?P<kind>[a-z][a-z-]*?)(?:-\d{4}-\d{2}-\d{2})?$"),
+    re.compile(r"^gemini-(?P<v>\d+(?:\.\d+)?)-(?P<kind>[a-z][a-z-]*?)(?:-preview)?$"),
+    re.compile(r"^grok-(?P<v>\d+(?:\.\d+)?)(?:(?:-\d{4})?-(?:non-)?reasoning|-multi-agent(?:-\d{4})?|-\d{4})?(?P<kind>-[a-z].*)?$"),
+)
+
+
+def _kind_and_version(name: str) -> tuple[str, float] | None:
+    """("claude opus", 5.6); None for a name without a known shape. grok-4.20 is 4.2, older than 4.3."""
+    low = name.lower()
+    for maker, pattern in zip(("claude", "gpt", "gemini", "grok"), _VERSIONED):
+        found = pattern.match(low)
+        if found:
+            return f"{maker} {found['kind'] or ''}", float(found["v"].replace("-", "."))
+    return None
+
+
+def newest(names: list[str], built_in: list[str] | tuple[str, ...] = ()) -> list[str]:
+    """The names a dropdown shows, in the order of the node's own list: a new version stands where the old one stood, a
+    kind nobody knows yet comes last and is never hidden."""
+    best: dict[str, tuple[float, int, str]] = {}
+    for name in names:
+        known = None if _NOT_LISTED.search(name.lower()) else _kind_and_version(name)
+        if known:  # of two names for one version the shorter one, without a date
+            best[known[0]] = max(best.get(known[0], (0.0, 0, "")), (known[1], -len(name), name))
+    chosen = {name for *_, name in best.values()}
+    kept = [n for n in dict.fromkeys(names) if n in chosen or n in CHEAPER
+            or (not _NOT_LISTED.search(n.lower()) and not _kind_and_version(n))]
+    places = {n: i for i, n in enumerate(built_in)}
+    for i, n in enumerate(built_in):
+        known = _kind_and_version(n)
+        if known:
+            places.setdefault(known[0], i)
+
+    def place(name: str) -> int:
+        known = _kind_and_version(name)
+        return places.get(name, places.get(known[0], len(places)) if known else len(places))
+    return sorted(kept, key=place)
+
+
 CARDS = ("fast", "normal", "quality", "ultra")
 
 

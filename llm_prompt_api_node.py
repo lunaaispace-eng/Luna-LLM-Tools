@@ -85,37 +85,14 @@ PROVIDERS = {
         "needs_auth": True,
         "live_models": True,
         "native_protocol": "gemini",  # routes to _send_gemini_native()
-        # Last-resort fallback when /models fails (e.g. no API key set yet).
-        # Current Gemini API models as of late 2025 / early 2026 — verified
-        # against https://ai.google.dev/gemini-api/docs/models. Once an API key
-        # is set, the live query returns the user's full account-accessible list.
+        # The list shown until the refresh button is pressed. The same rule fills it and
+        # the live one: writer_rules.newest (2026-12-29).
         "fallback_models": [
-            # Gemini 4 (Google's deprecations page, 2026-12-04). gemini-4-argon is
-            # left out: deprecated, from 2026-12-15 it is answered by gemini-4-carbon.
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
             "gemini-helium",
-            # Gemini 3 series. 3.8-flash added 2026-10-04 from a
-            # live ListModels pass. Removed 2026-10-12 (served by newer models
-            # when asked): 3.7-flash -> 3.8-flash, 3.5-flash -> 3.6-flash,
-            # 3.1-flash-lite-preview -> 3.1-flash-lite.
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.1-pro-preview",
             "gemini-3.5-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-3.1-flash-lite",
-            # Rolling aliases — never go stale.
-            "gemini-pro-latest",
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            # The gemini-2.5-* entries were REMOVED 2026-08-31. ListModels still
-            # advertises them, but generateContent 404s: "This model is no longer
-            # available to new users." Verified on a live key for 2.5-pro,
-            # 2.5-flash AND 2.5-flash-lite. Every 3.x above was confirmed
-            # callable in the same pass. Do not restore them from the model list
-            # alone — being listed does not mean being callable.
         ],
     },
     "Gemini (Vertex)": {
@@ -139,16 +116,8 @@ PROVIDERS = {
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
-            "gemini-4-argon",  # GA on Vertex until 2027-10-13 or later
             "gemini-helium",
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-3.1-pro-preview",
-            "gemini-3.1-flash-lite",
-            "gemini-3-flash-preview",
         ],
     },
     "Grok (xAI)": {
@@ -160,12 +129,8 @@ PROVIDERS = {
         # list below is only the no-key / offline fallback.
         "live_models": True,
         "fallback_models": [
-            # 4.3 is the only one whose thinking can be off, the 4.20 one never thinks.
             "grok-4.7",
-            "grok-4.6",
-            "grok-4.5",
             "grok-4.3",
-            "grok-4.20-0309-non-reasoning",
         ],
     },
     "OpenAI": {
@@ -185,18 +150,13 @@ PROVIDERS = {
         # than editing one line when 5.7 ships.
         # Widened 2026-10-04 to admit the GPT-6 family (gpt-6-sol / -luna /
         # -astra, gpt-6.1-sol), which appeared on the live list.
-        "model_pattern": r"^gpt-(5\.6|6)",
+        "model_pattern": r"^gpt-(5\.6|[6-9]|\d\d)",
         # No-key fallback only.
         "fallback_models": [
             "gpt-6.3-astra",
-            "gpt-6.2-astra",
             "gpt-6.2-sol",
-            "gpt-6.1-sol",
             "gpt-6.1-terra",
             "gpt-6-luna",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
         ],
     },
     # The Anthropic API: Claude models on the user's own API credit (SPEC § 2,
@@ -221,8 +181,6 @@ PROVIDERS = {
             "claude-sonnet-5-6",
             "claude-haiku-5-5",
             "claude-fable-5-2",
-            "claude-sonnet-5-5",
-            "claude-opus-5-5",
         ],
     },
     # Local models through LM Studio's own REST API (2026-10-12: LM Studio already
@@ -273,26 +231,21 @@ PROVIDERS = {
             "claude-opus-5-6",
             "claude-haiku-5-5",
             "claude-fable-5-2",
-            "claude-sonnet-5-5",
-            "claude-opus-5-5",
         ],
     },
     "Codex (ChatGPT)": {
         # `codex exec`; prompt on stdin, images as temp PNGs via -i, read-only
-        # sandbox. Astra is left out on purpose: it empties the ChatGPT
-        # quota in a few turns (agent-fleet rule, 2026-09-19).
+        # sandbox.
         "base_url": "",
         "env_var": None,
         "needs_auth": False,
         "live_models": False,
         "native_protocol": "codex_cli",
         "fallback_models": [
-            "gpt-6-luna",
+            "gpt-6.3-astra",
             "gpt-6.2-sol",
-            "gpt-6.1-sol",
             "gpt-6.1-terra",
-            "gpt-6-sol",
-            "gpt-5.6-luna",
+            "gpt-6-luna",
         ],
     },
     "Grok (SuperGrok)": {
@@ -307,8 +260,6 @@ PROVIDERS = {
         "fallback_models": [
             "grok-4.7",
             "grok-4.7-build-fast",
-            "grok-4.6",
-            "grok-4.5",
         ],
     },
     "Gemini (Antigravity)": {
@@ -323,17 +274,17 @@ PROVIDERS = {
         "needs_auth": False,
         "live_models": False,
         "native_protocol": "agy_cli",
-        # Gemini 4 added 2026-12-04 from `agy models` (Neon has -xhigh, the others
-        # -low / -medium / -high). Argon and 3.7-flash are left out: Google
-        # deprecated them on the Gemini API (answered by Carbon / 3.8-flash).
+        # The newest of each kind in `agy models` (1.6.4, 2026-12-29), its Claude and GPT
+        # models too. Orchestrator is left out: it hands out work, it is no writer.
         "fallback_models": [
             "gemini-4-neon",
             "gemini-4-hydrogen",
             "gemini-4-carbon",
             "gemini-helium",
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.1-pro",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "gpt-6.2-sol",
+            "gpt-6-luna",
         ],
     },
     "Custom": {
@@ -404,6 +355,7 @@ _GOOGLE_RETIREMENTS = {
     "Gemini (Vertex)": {
         "gemini-3.7-flash": ("2027-01-28", "gemini-4-hydrogen"),
         "gemini-3.6-flash": ("2027-01-28", "gemini-4-hydrogen"),
+        "gemini-3.1-flash-lite": ("2027-05-07", "gemini-3.5-flash-lite"),  # read 2026-12-29, "or later"
     },
 }
 
@@ -591,7 +543,7 @@ _NON_CHAT_PATTERNS = re.compile(
 # Per-provider name patterns that indicate vision capability.
 # Used when the /models response doesn't include a structured modality field.
 _VISION_PATTERNS = re.compile(
-    r"(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|grok-4|grok-2-vision|"
+    r"(vision|vl|multimodal|gemini|gpt-4o|gpt-4-turbo|gpt-4\.|gpt-[5-9]|grok-4|grok-2-vision|"
     r"o1|o3|claude|llava|moondream|cogvlm|qwen.?vl|qwen2.?5.?vl|qwen3.?vl|"
     r"intern.?vl|pixtral|paligemma|gemma)",
     re.IGNORECASE,
@@ -1015,20 +967,6 @@ def _check_gemini_models_locked(api_key: str, models: list[str], force: bool) ->
     return len(todo)
 
 
-def _gemini_sort_key(model: str):
-    """Newest Gemini first, then the -latest aliases, then Gemma. Gemini 4 goes in the order of Google's
-    models page (Neon, Hydrogen, Carbon, Argon), so a switch to the provider lands on Neon."""
-    m = model.lower()
-    nums = re.findall(r"\d+(?:\.\d+)?", m.split("-", 2)[1] if m.count("-") else m)
-    version = -float(nums[0]) if nums else 0.0
-    group = 2 if m.startswith("gemma") else (1 if m.endswith("-latest") else 0)
-    named = next((i for i, n in enumerate(_GEMINI_4_ORDER) if m.startswith(f"gemini-4-{n}")), len(_GEMINI_4_ORDER))
-    return (group, version, "pro" not in m, "lite" in m, named, m)
-
-
-_GEMINI_4_ORDER = ("neon", "hydrogen", "carbon", "argon")
-
-
 def _gemini_hidden_models() -> dict[str, dict]:
     return {m: v for m, v in _check_load().items() if isinstance(v, dict) and v.get("status") in ("dead", "routed")}
 
@@ -1056,18 +994,13 @@ def _filter_models(provider: str, raw_models: list[str]) -> list[str]:
         # runs on the Gemini API only; the Vertex list is fixed and was probed.
         hidden = {} if cfg.get("vertex") else _gemini_hidden_models()
         filtered = [m for m in filtered if m not in hidden] or filtered
-        # Past Google's announced retirement date (_GOOGLE_RETIREMENTS) a model leaves the list.
-        filtered = [m for m in filtered if not _google_retired(provider, m)] or filtered
-        filtered.sort(key=_gemini_sort_key)
+        # A model with an announced end is not listed (the user, 2026-12-29); a saved one runs until that day.
+        filtered = [m for m in filtered if m.lower() not in (_GOOGLE_RETIREMENTS.get(provider) or {})] or filtered
 
-    # Sort: keep stable order from the API, just dedupe
-    seen = set()
-    deduped = []
-    for m in filtered:
-        if m not in seen:
-            seen.add(m)
-            deduped.append(m)
-    return deduped
+    filtered = list(dict.fromkeys(filtered))
+    if cfg.get("native_protocol") in ("lmstudio", "strata") or provider == "Custom":
+        return filtered
+    return rules.newest(filtered, cfg.get("fallback_models") or ()) or filtered
 
 
 def _model_lists_quiet() -> bool:

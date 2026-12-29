@@ -292,6 +292,40 @@ class SentTests(unittest.TestCase):
         self.assertEqual(s("Gemini", "gemini-4-neon", M, keep=False)["cache"], "automatic")  # Google does it alone
 
 
+class NewestTests(unittest.TestCase):
+    """The newest of each kind, an older one when it is cheaper, nothing that expires (the user, 2026-12-29)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.newest = staticmethod(_comfy.load("writer_rules").newest)
+
+    def test_the_highest_version_of_each_kind(self):
+        live = ["claude-opus-5", "claude-opus-5-5", "claude-opus-5-6-20261221", "claude-opus-5-6", "claude-fable-5-1",
+                "claude-fable-5-2", "claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-sonnet-5-5"]
+        self.assertEqual(self.newest(live), ["claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-sonnet-5-5"])
+        self.assertEqual(self.newest(["gpt-6-astra", "gpt-6.3-astra", "gpt-6.3-astra-2026-12-11", "gpt-5.6-luna", "gpt-6-luna",
+                                      "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]),
+                         ["gpt-6.3-astra", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra"])
+
+    def test_grok_4_20_is_older_than_4_3(self):
+        live = ["grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning", "grok-4.20-multi-agent-0309", "grok-4.3", "grok-4.5",
+                "grok-4.6", "grok-4.7", "grok-build-0.1", "grok-code-fast-1"]
+        self.assertEqual(self.newest(live), ["grok-4.3", "grok-4.7"])  # 4.3 is cheaper than 4.7
+        self.assertEqual(self.newest(["grok-4.7", "grok-4.7-build-fast", "grok-4.6"]), ["grok-4.7", "grok-4.7-build-fast"])
+
+    def test_google(self):
+        live = ["gemini-2.5-pro", "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite",
+                "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-pro-latest"]
+        self.assertEqual(self.newest(live), ["gemini-3.5-flash-lite", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"])
+
+    def test_what_comes_next_takes_its_place(self):
+        built_in = ["claude-opus-5-6", "claude-sonnet-5-6"]
+        self.assertEqual(self.newest(["claude-sonnet-5-6", "claude-nova-1", "claude-opus-5-6", "claude-opus-5-7"], built_in),
+                         ["claude-opus-5-7", "claude-sonnet-5-6", "claude-nova-1"])
+        self.assertEqual(self.newest(["gemini-5-flash", "gemini-3.8-flash", "gpt-7-sol", "gpt-6.2-sol"]), ["gemini-5-flash", "gpt-7-sol"])
+        self.assertEqual(self.newest(["some-model", "another"]), ["some-model", "another"])
+
+
 EVERYBODY = {"output_format", "split_output", "validate", "vision_mp", "model_filter", "video_input_mode",
              "video_sample_frames", "timeout_seconds"}
 SLIDERS = {"auto_settings", "temperature", "top_p", "top_k"}

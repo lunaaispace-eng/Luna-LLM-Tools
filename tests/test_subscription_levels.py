@@ -79,19 +79,36 @@ class SubscriptionLevels(unittest.TestCase):
 
     def test_the_built_in_names(self):
         names = {p: c["fallback_models"] for p, c in self.mod.PROVIDERS.items()}
-        self.assertEqual(names["Claude (Max)"], ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5",
-                                                 "claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-5"])
-        self.assertEqual(names["Anthropic"], ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5",
-                                              "claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-5"])
-        self.assertEqual(names["Codex (ChatGPT)"], ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-                                                    "gpt-6-sol", "gpt-5.6-luna"])
-        self.assertEqual(names["OpenAI"], ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
-                                           "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"])
-        self.assertEqual(names["Grok (xAI)"], ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
-                                               "grok-4.20-0309-non-reasoning"])
-        for p in ("Gemini", "Gemini (Vertex)", "Gemini (Antigravity)"):
-            self.assertIn("gemini-helium", names[p])
-        self.assertFalse([m for m in names["Codex (ChatGPT)"] if "astra" in m], "Astra empties the ChatGPT quota")
+        gemini4 = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-helium"]
+        gpt = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
+        want = {"Gemini": [*gemini4, "gemini-3.5-flash-lite"], "Gemini (Vertex)": [*gemini4, "gemini-3.5-flash-lite"],
+                "Gemini (Antigravity)": [*gemini4, "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2-sol", "gpt-6-luna"],
+                "OpenAI": gpt, "Codex (ChatGPT)": gpt, "Grok (xAI)": ["grok-4.7", "grok-4.3"],
+                "Grok (SuperGrok)": ["grok-4.7", "grok-4.7-build-fast"],
+                "Anthropic": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
+                "Claude (Max)": ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2"]}
+        self.assertEqual({p: names[p] for p in want}, want)
+        self.assertEqual(sum(map(len, want.values())), 38)
+        for provider, models in want.items():  # the dropdown shows them all, in this order
+            with mock.patch.object(self.mod, "_gemini_hidden_models", return_value={}):
+                self.assertEqual(self.mod._filter_models(provider, models), models, provider)
+
+    def test_a_refresh_brings_no_old_model_back(self):
+        live = {"Anthropic": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5",
+                              "claude-fable-5-1", "claude-fable-5-2"],
+                "OpenAI": ["gpt-4o", "gpt-5.6-sol", "gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra"],
+                "Grok (xAI)": ["grok-4.3", "grok-4.5", "grok-4.6", "grok-4.7", "grok-4.20-0309-reasoning"]}
+        for provider, models in live.items():
+            self.assertEqual(self.mod._filter_models(provider, models), self.mod.PROVIDERS[provider]["fallback_models"], provider)
+        local = ["qwen3.5-9b", "qwen3.8-27b", "gpt-6-luna-copy"]
+        for provider in ("LM Studio", "Strata", "Custom"):
+            self.assertEqual(self.mod._filter_models(provider, local), local, provider)
+
+    def test_a_saved_older_model_still_runs(self):
+        """Its name is in no list; the node takes it, sends it as it is, and knows its levels."""
+        cmd, _, log = self.run_cli("Claude (Max)", "claude-opus-5-5", "max")
+        self.assertEqual((self.after(cmd, "--model"), self.after(cmd, "--effort")), ("claude-opus-5-5", "max"))
+        self.assertIs(self.mod.LLMPromptAPINode.validate_inputs(model_name="claude-opus-5-5"), True)
 
     def test_the_page_carries_the_same_names(self):
         js = re.sub(r"//.*", "", (ROOT / "web" / "llm_prompt_api.js").read_text(encoding="utf-8"))

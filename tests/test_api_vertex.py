@@ -25,9 +25,9 @@ class ApiVertexTest(unittest.TestCase):
     def test_the_model_list_is_the_fixed_text_list(self):
         with mock.patch.object(self.mod, "_resolve_api_key", return_value="k"), \
                 mock.patch.object(self.mod, "_fetch_models_from_server", side_effect=AssertionError("no listing on Vertex")), \
-                mock.patch.object(self.mod, "_gemini_hidden_models", return_value={"gemini-3.8-flash": {}}):
+                mock.patch.object(self.mod, "_gemini_hidden_models", return_value={"gemini-4-neon": {}}):
             models = self.mod._get_models_for_provider(V)
-        self.assertIn("gemini-3.8-flash", models, "the Gemini API check must not hide a Vertex model")
+        self.assertIn("gemini-4-neon", models, "the Gemini API check must not hide a Vertex model")
         self.assertFalse([m for m in models if "image" in m or "banana" in m])
 
     def test_a_write_goes_to_the_native_sender_with_vertex_and_the_quality_level(self):
