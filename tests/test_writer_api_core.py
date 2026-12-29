@@ -237,10 +237,10 @@ class WriterApiCoreTest(unittest.TestCase):
                          "\n\nREFERENCE CONTEXT:\nfox, winter\n\nUSER REQUEST:\na red fox in snow")
 
     def test_chat_completion_call_openai_custom_grok(self):
-        # Values set by hand go where the maker takes them: not to an OpenAI model that always thinks.
+        # Values set by hand go to a local server alone.
         cases = (("OpenAI", "", "https://api.openai.com/v1", False, "low"),
                  ("Custom", "http://localhost:1234/v1/", "http://localhost:1234/v1", True, "default"),
-                 ("Grok (xAI)", "", "https://api.x.ai/v1", True, "low"))
+                 ("Grok (xAI)", "", "https://api.x.ai/v1", False, "low"))
         for provider, url, base, own, effort in cases:
             with self.subTest(provider=provider):
                 # split off: the call's shape only (Grok's paired JSON is test_grok_pair_schema).

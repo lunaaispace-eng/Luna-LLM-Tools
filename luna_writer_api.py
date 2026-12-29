@@ -194,7 +194,7 @@ def sent_settings(*, provider: str, model_name: str, thinking: str = "recommende
     wait_seconds, picture_mp, cache, summary. `write_api(thinking=...)` sends exactly this."""
     api = _api()
     profile, record = api._local_facts(provider, model_name, server_url, wake=False)
-    card = api._auto_sampling(provider, model_name, "", server_url, lmstudio_record=record)
+    card = api.rules.takes_sampling(provider) and api._auto_sampling(provider, model_name, "", server_url, lmstudio_record=record)
     return api.rules.sent(provider, model_name, thinking, card=bool(card), profile=profile,
                           reasoning=api._lm_reasoning(record))
 

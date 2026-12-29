@@ -147,14 +147,17 @@ class SentTests(Base):
                 self.assertEqual((config.temperature, config.top_p, config.top_k), (None, None, None), model)
         self.assertFalse(set(SAMPLING) & set(self.write("Anthropic", "claude-sonnet-5-6")[0].calls[0]))
 
-    def test_own_sampling_is_kept(self):
-        body = self.write("Grok (xAI)", "grok-4.7", auto_settings=False)[0].body
+    def test_own_sampling_is_for_local_servers(self):
+        body = self.write("Custom", "m", auto_settings=False, server_url="http://127.0.0.1:9/v1")[0].body
         self.assertEqual((body["temperature"], body["top_p"]), (0.7, 0.9))
         self.assertEqual(self.stats["sent"]["sampling"], "your own")
-        body = self.write("OpenAI", "gpt-6-luna", auto_settings=False, thinking="off")[0].body
-        self.assertEqual(body["temperature"], 0.7)
-        config = self.write("Gemini", "gemini-3.8-flash", auto_settings=False)[0].config
-        self.assertIsNone(config.temperature)
+        for provider, model, level in (("Grok (xAI)", "grok-4.7", "low"), ("OpenAI", "gpt-6-luna", "off")):
+            body = self.write(provider, model, auto_settings=False, thinking=level)[0].body
+            self.assertFalse(set(SAMPLING) & set(body), model)
+            self.assertEqual(self.stats["sent"]["sampling"], "the maker's own")
+        for model in ("gemini-3.1-pro-preview", "gemma-4-31b-it"):
+            for auto in (True, False):
+                self.assertIsNone(self.write("Gemini", model, auto_settings=auto)[0].config.temperature, model)
 
     def test_openai_keeps_only_the_preset(self):
         body = self.write("OpenAI", "gpt-6.3-astra", images_b64=["AAA"])[0].body
@@ -346,13 +349,46 @@ class FaceTests(Base):
         self.assertEqual(info["levels"], {"fast": "low", "normal": "medium", "quality": "high", "ultra": "high"})
         self.assertNotIn("sampling", info)
 
-    def test_own_sampling_shows_where_the_maker_takes_it(self):
-        info = self.info("Grok (xAI)", "grok-4.7", own=True)
-        self.assertTrue(info["takes_sampling"])
-        self.assertEqual(info["sent"]["low"]["sampling"], "your own")
-        info = self.info("Gemini", "gemini-4-neon", own=True)
-        self.assertFalse(info["takes_sampling"])
-        self.assertEqual(info["sent"]["low"]["sampling"], "the maker's own")
+    def test_the_panel_gets_the_model_s_settings(self):
+        for provider, cfg in self.mod.PROVIDERS.items():
+            for model in cfg["fallback_models"]:
+                if cfg.get("native_protocol") == "lmstudio":
+                    continue
+                with self.subTest(provider=provider, model=model):
+                    self.assertEqual(self.info(provider, model)["settings"], self.rules.settings(provider, model))
+        self.assertEqual(self.info("Custom", "m", own=True)["sent"]["low"]["sampling"], "your own")
+        self.assertEqual(self.info("Grok (xAI)", "grok-4.7", own=True)["sent"]["low"]["sampling"], "the maker's own")
+        with mock.patch.object(self.mod, "_provider_status", return_value={"ok": True, "text": ""}):
+            info = self.mod._model_info("Anthropic", "claude-opus-5-6", keep=False)
+        self.assertIn("nothing kept", info["sent"]["low"]["summary"])
+
+    def test_every_shown_setting_works(self):
+        """Another value in the panel is another request: nothing is shown that does nothing. The panel's rows for the
+        node's own work (format, split, check, pictures, video, the list filter) have tests of their own."""
+        other = {"thinking": "low", "cache": "off", "max_tokens": 9000, "stop_sequences": "END", "timeout_seconds": 300,
+                 "auto_settings": False}
+        nodes_own = {"output_format", "split_output", "validate", "vision_mp", "model_filter", "video_input_mode",
+                     "video_sample_frames", "gemini_video_fps", "server_url"}
+
+        def request(provider, model, **kw):
+            rec = self.write(provider, model, server_url="http://127.0.0.1:9/v1" if provider == "Custom" else "", **kw)[0]
+            if hasattr(rec, "requests"):
+                return rec.requests[-1].data, rec.timeouts
+            if provider == "Anthropic":
+                return repr(rec.calls), repr(rec.clients)
+            return repr(rec.config), rec.options[-1].timeout
+        for provider in ("OpenAI", "Grok (xAI)", "Anthropic", "Gemini", "Gemini (Vertex)", "Custom"):
+            for model in (["some-model"] if provider == "Custom" else self.mod.PROVIDERS[provider]["fallback_models"]):
+                start = self.rules.settings(provider, model)
+                was = request(provider, model)
+                for name, about in start.items():
+                    if name in nodes_own or "default" not in about:
+                        continue
+                    kw = {name: other[name]} if name in other else {name: 0.4 if name != "top_k" else 33, "auto_settings": False}
+                    if name == "thinking" and self.rules.thinking(provider, model).recommended == "low":
+                        kw = {name: "medium"}
+                    with self.subTest(provider=provider, model=model, setting=name):
+                        self.assertNotEqual(request(provider, model, **kw), was)
 
 
 class AgreementTests(Base):

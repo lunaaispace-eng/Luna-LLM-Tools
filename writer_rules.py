@@ -194,18 +194,10 @@ def wire(provider: str, model: str, level: str) -> dict:
     return {"reasoning_effort": "none" if level == "off" else level}
 
 
-def takes_sampling(provider: str, model: str) -> bool:
-    """Does the maker use temperature and top_p when somebody sets them by hand? Google ignores them from 3.5 Flash on,
-    Claude refuses them, OpenAI takes them only where thinking can be off."""
-    name = (model or "").lower()
-    if provider in _LOCAL or provider == "Grok (xAI)":
-        return True
-    if provider == "OpenAI":
-        have = thinking(provider, model).options
-        return not have or "off" in have
-    if provider in GOOGLE:
-        return bool(re.search(r"gemma|^gemini-(2|3-|3\.1-)", name))
-    return False
+def takes_sampling(provider: str) -> bool:
+    """Temperature, top_p and the rest are for local servers alone (the user, 2026-12-29). Claude refuses them, Google
+    ignores them, OpenAI refuses them while the model thinks: on an API the maker's own values apply."""
+    return provider in _LOCAL
 
 
 _ROOM = {_H: 60000, _X: 60000, _MAX: 60000}   # thinking counts against the reply limit: OpenAI "at least 25,000", Anthropic 64,000
@@ -233,7 +225,8 @@ def reply_limit(provider: str, model: str, level: str, reply: int, *, profile: d
     if provider in _CLIS or (provider in GOOGLE and "gemma" in (model or "").lower()):
         return None  # The programs have limits of their own, and Gemma's is not known here.
     if provider in GOOGLE:
-        return min(reply + _ROOM.get(level, _ROOM_ELSE), _GOOGLE_MOST)
+        # From high up the room is what is left beside this node's own answer length, so a shorter one still counts.
+        return min(reply + (_GOOGLE_MOST - _ANSWER if level in _ROOM else _ROOM_ELSE), _GOOGLE_MOST)
     if provider == "Strata":
         if _is_glimmer(model, profile):
             return reply + _ROOM_ELSE
@@ -267,6 +260,68 @@ def cache(provider: str, model: str) -> str:
         old = re.search(r"^(gpt-[34]|gpt-5($|-|\.[0-5])|o\d|chatgpt)", (model or "").lower())
         return "automatic" if old else "preset"
     return "none" if provider in _LOCAL else "automatic"
+
+
+def _thinking_note(provider: str, model: str, recommended: str) -> str:
+    """Where the recommended level comes from, for the panel."""
+    if provider == "Strata":
+        return "from its profile"
+    if provider == "LM Studio":
+        return "this node's choice"
+    if provider == "Gemini (Antigravity)":
+        return "Antigravity's default"
+    maker = _MAKER.get(provider, "")
+    if maker == "xAI":
+        return f"this node's choice, xAI: {'low' if 'grok-4.3' in model.lower() else 'high'}"
+    return f"{maker}'s default" if recommended else f"{maker}'s own applies"
+
+
+def settings(provider: str, model: str, *, profile: dict | None = None, reasoning: dict | None = None) -> dict[str, dict]:
+    """The settings this model has on this route: the node's input name -> {"default": value, "note": where it is from}.
+    The panel shows these and no others; each one changes the request. An entry without a default is a line of text."""
+    name = (model or "").lower()
+    have = thinking(provider, model, profile=profile, reasoning=reasoning)
+    google, local = provider in GOOGLE, provider in _LOCAL
+    out: dict[str, dict] = {}
+
+    def add(names: str, default, note: str = "") -> None:
+        for key in names.split():
+            out[key] = {"default": default, "note": note}
+    if have.options:
+        add("thinking", RECOMMENDED, _thinking_note(provider, model, have.recommended))
+    if local:
+        add("auto_settings", True)
+        for key, value, routes in (("temperature", 0.7, _LOCAL), ("top_p", 0.9, _LOCAL), ("top_k", 0, _LOCAL),
+                                   ("min_p", 0.0, _LOCAL[:2]), ("repeat_penalty", 1.0, _LOCAL[:2]),
+                                   ("presence_penalty", 0.0, _LOCAL), ("frequency_penalty", 0.0, ("Strata", "Custom"))):
+            if provider in routes:
+                add(key, value)
+    keeps = cache(provider, model)
+    if keeps == "preset":
+        add("cache", RECOMMENDED, f"kept {5 if provider == 'Anthropic' else 30} minutes")
+    elif keeps == "automatic":
+        out["cache"] = {"note": "automatic" if provider == "Gemini (Antigravity)" else f"automatic, done by {_MAKER[provider]}"}
+    if provider not in _CLIS and not (google and "gemma" in name):
+        add("max_tokens", answer_length(provider), "plus room to think" if have.options else "")
+    if google or provider in ("Anthropic", "Strata", "Custom") or (provider == "Grok (xAI)" and "grok-4.20" in name):
+        add("stop_sequences", "")  # OpenAI and the thinking Groks refuse stop words
+    add("output_format", "text")
+    add("split_output", True)
+    add("validate", "off")
+    add("model_filter", "all")
+    add("vision_mp", PICTURE_MP, "2 is the most")
+    add("video_input_mode", "auto")
+    add("video_sample_frames", 32)
+    if provider == "Gemini" and "gemma" not in name:  # the only route that takes a video as it is
+        add("gemini_video_fps", 2.0)
+    if provider == "LM Studio":
+        add("context_length", 8192)
+    if provider in ("LM Studio", "Strata"):
+        add("unload_after_run", True)
+    if local:
+        add("server_url", "")
+    add("timeout_seconds", int(WAIT_SECONDS), "without a sign of life")
+    return out
 
 
 PICTURE_MP = 2.0
@@ -342,7 +397,7 @@ def sent(provider: str, model: str, chosen: str | None, *, reply: int = 0, pictu
     level, note = resolve(have, chosen)
     if note and provider in ("Grok (xAI)", "Grok (SuperGrok)") and level == _L:
         note = "xAI does not allow off here. Low is the least."
-    own = own_sampling and takes_sampling(provider, model)
+    own = own_sampling and takes_sampling(provider)
     sampling = "your own" if own else "the model card's" if card else "the maker's own"
     keeps, mp = cache(provider, model), picture_mp(picture)
     if keeps == "preset" and not keep:

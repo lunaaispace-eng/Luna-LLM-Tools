@@ -1270,7 +1270,7 @@ try:
         try:
             info = await asyncio.get_running_loop().run_in_executor(
                 None, _model_info, q.get("provider", ""), q.get("model", ""), q.get("server_url", ""),
-                q.get("own") == "1")
+                q.get("own") == "1", q.get("cache") != "off")
         except Exception as exc:
             info = {"error": str(exc)}
         return _aiohttp_web.json_response(info)
@@ -1329,9 +1329,10 @@ def _provider_status(provider: str, server_url: str = "") -> dict:
     return st
 
 
-def _model_info(provider: str, model: str, server_url: str = "", own_sampling: bool = False) -> dict:
+def _model_info(provider: str, model: str, server_url: str = "", own_sampling: bool = False, keep: bool = True) -> dict:
     """What the node's face shows for a model. `thinking` and `sent` come from writer_rules, as the run's do, so the
-    face never promises what the run would not send. own_sampling: automatic is off on the node."""
+    face never promises what the run would not send. own_sampling: automatic is off on the node. keep: its
+    cache switch is on."""
     cfg = PROVIDERS.get(provider) or {}
     proto = cfg.get("native_protocol", "")
     name = (model or "").lower()
@@ -1391,16 +1392,17 @@ def _model_info(provider: str, model: str, server_url: str = "", own_sampling: b
                               for p in (False, True))
             if text:
                 sampling[c] = {"text": text, "pictures": pictures}
-    card = bool(sampling) or (not own_sampling and bool(_auto_sampling(provider, model, "", server_url, lmstudio_record={})))
+    card = bool(sampling) or (not own_sampling and rules.takes_sampling(provider)
+                              and bool(_auto_sampling(provider, model, "", server_url, lmstudio_record={})))
     sent = {c: rules.sent(provider, model, c, own_sampling=own_sampling, card=card and not own_sampling, profile=profile,
-                          reasoning=reasoning) for c in chosen}
+                          reasoning=reasoning, keep=keep) for c in chosen}
     hidden = _gemini_hidden_models() if provider == "Gemini" else {}
     return {"provider": provider, "model": model, "status": _provider_status(provider, server_url),
             "providers": {p: _provider_status(p, server_url if p == provider else "")["ok"] for p in PROVIDERS},
             "badges": badges, "lmstudio": lm, **({"sampling": sampling} if sampling else {}),
             "thinking": {"options": list(have.options), "recommended": have.recommended}, "sent": sent,
             "levels": rules.cards(have, provider),
-            "takes_sampling": rules.takes_sampling(provider, model),
+            "settings": rules.settings(provider, model, profile=profile, reasoning=reasoning),
             "audio": _api_takes_audio(provider, model),
             "hidden_count": len(hidden)}
 
@@ -3724,11 +3726,12 @@ def write_prompt_api(
     reasoning_effort = goes.get("reasoning_effort", "default")
     gemini_thinking_level = goes.get("gemini_thinking_level", "default")
 
-    # The sampling: a local family's model card, for the mode that runs. A cloud model gets none, its maker's own
-    # applies, unless automatic is off and the maker takes values set by hand.
+    # The sampling, on local servers alone: the family's model card for the mode that runs, or the user's own values. An
+    # API model gets none, its maker's own applies.
     card = _auto_sampling(provider, model_name, reasoning_effort, server_url,
-                          pictures=bool(images_b64) or bool(labelled_images), lmstudio_record=lm_record) if auto_settings else None
-    own = not auto_settings and rules.takes_sampling(provider, model_name)
+                          pictures=bool(images_b64) or bool(labelled_images),
+                          lmstudio_record=lm_record) if auto_settings and rules.takes_sampling(provider) else None
+    own = not auto_settings and rules.takes_sampling(provider)
     if card:
         temperature, top_p, top_k = card["temperature"], card["top_p"], card["top_k"]
         presence_penalty, frequency_penalty = card["presence_penalty"], 0.0

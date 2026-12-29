@@ -97,7 +97,6 @@ class TableTests(unittest.TestCase):
                 ("Grok (xAI)", "grok-9", LMH, L), ("Grok (SuperGrok)", "grok-4.8", LMH, L)):
             with self.subTest(model=model):
                 self.assertEqual(self.r.thinking(provider, model), self.r.Thinking(options, recommended))
-        self.assertFalse(self.r.takes_sampling("Gemini", "gemini-5-x"))
         self.assertEqual(self.r.thinking("A provider of tomorrow", "x"), self.r.Thinking((), ""))
         self.assertEqual(self.r.thinking("OpenAI", ""), self.r.Thinking((), ""))
 
@@ -208,7 +207,7 @@ class RequestTests(unittest.TestCase):
             self.assertIsNone(f(provider, "gemini-4-neon", H, 4096), provider)
         for provider in ("Gemini", "Gemini (Vertex)"):  # Google counts the thinking too and stops at 65,536
             self.assertEqual(f(provider, "gemini-4-carbon", M, 12000), 40000)
-            self.assertEqual(f(provider, "gemini-4-neon", H, 16384), 65536)
+            self.assertEqual([f(provider, "gemini-4-neon", H, v) for v in (16384, 12000, 30000)], [65536, 61152, 65536])
         self.assertIsNone(f("Gemini", "gemma-4-31b-it", "", 16384))  # its own limit is not known here
         self.assertEqual(f("LM Studio", "q", "on", 4096), 4096)
         self.assertEqual(f("Custom", "q", "", 4096), 4096)
@@ -240,14 +239,12 @@ class RequestTests(unittest.TestCase):
             self.assertEqual(c(p, "m"), "none", p)
 
     def test_who_takes_own_sampling(self):
-        t = self.r.takes_sampling
-        for p, m in (("Grok (xAI)", "grok-4.7"), ("Gemini", "gemini-3.1-pro-preview"), ("OpenAI", "gpt-6-luna"),
-                     ("Gemini", "gemini-3-flash-preview"), ("Strata", "q"), ("LM Studio", "q"), ("Custom", "q")):
-            self.assertTrue(t(p, m), m)
-        for p, m in (("OpenAI", "gpt-6.3-astra"), ("Anthropic", "claude-opus-5-6"), ("Gemini", "gemini-3.8-flash"),
-                     ("Gemini", "gemini-4-neon"), ("Gemini", "gemini-helium"), ("Claude (Max)", "claude-opus-5-6"),
-                     ("Grok (SuperGrok)", "grok-4.7")):
-            self.assertFalse(t(p, m), m)
+        """Local servers alone (the user, 2026-12-29): on an API the maker's own values apply."""
+        for p in ("Strata", "LM Studio", "Custom"):
+            self.assertTrue(self.r.takes_sampling(p), p)
+        for p in ("OpenAI", "Anthropic", "Gemini", "Gemini (Vertex)", "Grok (xAI)", "Claude (Max)", "Codex (ChatGPT)",
+                  "Grok (SuperGrok)", "Gemini (Antigravity)"):
+            self.assertFalse(self.r.takes_sampling(p), p)
 
     def test_no_picture_above_two_megapixels(self):
         self.assertEqual([self.r.picture_mp(v) for v in (0, 0.5, 2, 2.1, 8, -1, None, "x", float("nan"))],
@@ -282,8 +279,8 @@ class SentTests(unittest.TestCase):
         self.assertEqual(s("Gemini", "gemini-flash-latest", "recommended")["thinking"], "the maker's own")
         self.assertIn("preset kept 5 minutes", s("Anthropic", "claude-sonnet-5-6", M)["summary"])
         self.assertIn("xAI's own sampling", s("Grok (xAI)", "grok-4.7", L)["summary"])
-        self.assertEqual(s("Grok (xAI)", "grok-4.7", L, own_sampling=True)["sampling"], "your own")
-        self.assertEqual(s("Gemini", "gemini-3.8-flash", L, own_sampling=True)["sampling"], "the maker's own")
+        self.assertEqual(s("Custom", "m", L, own_sampling=True)["sampling"], "your own")
+        self.assertEqual(s("Grok (xAI)", "grok-4.7", L, own_sampling=True)["sampling"], "the maker's own")
         glimmer = s("Strata", "glimmer-ud-q4_k_xl", "recommended", profile=GLIMMER, card=True)
         self.assertEqual((glimmer["thinking"], glimmer["sampling"], glimmer["reply_limit"]),
                          (H, "the model card's", 32096))
@@ -293,6 +290,59 @@ class SentTests(unittest.TestCase):
             self.assertEqual(off["cache"], "off")
             self.assertIn("nothing kept", off["summary"])
         self.assertEqual(s("Gemini", "gemini-4-neon", M, keep=False)["cache"], "automatic")  # Google does it alone
+
+
+EVERYBODY = {"output_format", "split_output", "validate", "vision_mp", "model_filter", "video_input_mode",
+             "video_sample_frames", "timeout_seconds"}
+SLIDERS = {"auto_settings", "temperature", "top_p", "top_k"}
+
+
+class SettingsTests(unittest.TestCase):
+    """What the settings panel shows for a model: its own settings and no others (the user, 2026-12-29)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _comfy.load("writer_rules")
+
+    def test_the_panel_shows_what_the_model_has(self):
+        think, api = EVERYBODY | {"thinking"}, {"cache", "max_tokens"}
+        for provider, model, want in (
+                ("Gemini", "gemini-4-neon", think | api | {"stop_sequences", "gemini_video_fps"}),
+                ("Gemini (Vertex)", "gemini-4-hydrogen", think | api | {"stop_sequences"}),
+                ("Gemini", "gemma-4-31b-it", EVERYBODY | {"cache", "stop_sequences"}),
+                ("Anthropic", "claude-opus-5-6", think | api | {"stop_sequences"}),
+                ("OpenAI", "gpt-6.3-astra", think | api), ("OpenAI", "gpt-6-luna", think | api),
+                ("Grok (xAI)", "grok-4.7", think | api), ("Grok (xAI)", "grok-4.3", think | api),
+                ("Grok (xAI)", "grok-4.20-0309-non-reasoning", EVERYBODY | api | {"stop_sequences"}),
+                ("Claude (Max)", "claude-sonnet-5-6", think | {"cache"}), ("Codex (ChatGPT)", "gpt-6-luna", think | {"cache"}),
+                ("Grok (SuperGrok)", "grok-4.7", think | {"cache"}), ("Gemini (Antigravity)", "gpt-6-luna", think | {"cache"}),
+                ("Strata", "qwen4-x", think | SLIDERS | {"min_p", "repeat_penalty", "presence_penalty", "frequency_penalty",
+                                                         "max_tokens", "stop_sequences", "unload_after_run", "server_url"}),
+                ("LM Studio", "q", EVERYBODY | SLIDERS | {"min_p", "repeat_penalty", "presence_penalty", "max_tokens",
+                                                          "context_length", "unload_after_run", "server_url"}),
+                ("Custom", "m", EVERYBODY | SLIDERS | {"presence_penalty", "frequency_penalty", "max_tokens", "stop_sequences",
+                                                       "server_url"})):
+            with self.subTest(provider=provider, model=model):
+                self.assertEqual(set(self.r.settings(provider, model)), want)
+
+    def test_what_they_start_on(self):
+        s = self.r.settings
+        self.assertEqual(s("Gemini", "gemini-4-neon")["max_tokens"], {"default": 16384, "note": "plus room to think"})
+        self.assertEqual(s("Strata", "qwen4-x")["max_tokens"]["default"], 4096)
+        self.assertEqual(s("Anthropic", "claude-opus-5-6")["cache"], {"default": "recommended", "note": "kept 5 minutes"})
+        self.assertEqual(s("OpenAI", "gpt-6-luna")["cache"], {"default": "recommended", "note": "kept 30 minutes"})
+        self.assertEqual(s("Gemini", "gemini-4-neon")["cache"], {"note": "automatic, done by Google"})
+        self.assertEqual(s("Grok (SuperGrok)", "grok-4.7")["cache"], {"note": "automatic, done by xAI"})
+        self.assertEqual(s("Gemini (Antigravity)", "gpt-6-luna")["cache"], {"note": "automatic"})
+        for provider, model, note in (
+                ("OpenAI", "gpt-6-luna", "OpenAI's default"), ("Claude (Max)", "claude-opus-5-6", "Anthropic's default"),
+                ("Gemini (Antigravity)", "gemini-helium", "Antigravity's default"),
+                ("Grok (xAI)", "grok-4.7", "this node's choice, xAI: high"), ("Grok (xAI)", "grok-4.3", "this node's choice, xAI: low"),
+                ("Strata", "qwen4-x", "from its profile"), ("Gemini", "gemini-flash-latest", "Google's own applies")):
+            self.assertEqual(s(provider, model)["thinking"]["note"], note, model)
+        for provider in ("OpenAI", "Strata", "Claude (Max)"):
+            self.assertEqual(s(provider, "m")["timeout_seconds"]["default"], 120)
+            self.assertEqual(s(provider, "m")["vision_mp"]["default"], 2.0)
 
 
 if __name__ == "__main__":
