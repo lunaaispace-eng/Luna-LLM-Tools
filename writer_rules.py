@@ -67,27 +67,29 @@ _CLAUDE = [
     (r"^claude-haiku-5-5", Thinking(("off", *_TO_MAX), _M)),
     (r"", Thinking(_TO_MAX, _M)),
 ]
+# Every Gemini starts on medium, on Google's routes and on Antigravity (the user, 2026-12-29). Google's own start is in
+# _GOOGLE_START, for the panel's note.
 _GEMINI = [
     (r"gemma|image|banana|^gemini-[12]", _NONE),
-    (r"-latest$", Thinking(_LMH, "")),
-    (r"helium", Thinking(("minimal", *_LMHX), _H)),
-    (r"^gemini-4-(neon|hydrogen)", Thinking(_LMHX, _H)),
-    (r"^gemini-3[.\d]*-flash-lite", Thinking(("minimal", *_LMH), "minimal")),
-    (r"^gemini-3-flash", Thinking(("minimal", *_LMH), _H)),
+    (r"-latest$", Thinking(_LMH, _M)),
+    (r"helium", Thinking(("minimal", *_LMHX), _M)),
+    (r"^gemini-4-(neon|hydrogen)", Thinking(_LMHX, _M)),
+    (r"^gemini-3[.\d]*-flash-lite", Thinking(("minimal", *_LMH), _M)),
+    (r"^gemini-3-flash", Thinking(("minimal", *_LMH), _M)),
     (r"^gemini-3\.[1-6]-flash", Thinking(("minimal", *_LMH), _M)),
     (r"^gemini-3-pro", Thinking((_L, _H), _H)),
-    (r"^gemini-3[.\d]*-pro", Thinking(_LMH, _H)),
+    (r"^gemini-3[.\d]*-pro", Thinking(_LMH, _M)),
     (r"", Thinking(_LMH, _M)),  # Carbon, Argon, 3.7 and 3.8 Flash, and whatever comes next
 ]
-# Antigravity: the level rides in agy's model name (`agy models` 1.6.4). It starts on the levels of the user's own app
-# (2026-12-29), which are not always Google's: Helium and Hydrogen on medium there, on high on the API.
+_GOOGLE_START = ((r"-latest$", ""), (r"helium|^gemini-4-(neon|hydrogen)|^gemini-3-flash|^gemini-3[.\d]*-pro", _H),
+                 (r"flash-lite", "minimal"), (r"", _M))
+# Antigravity: the level rides in agy's model name (`agy models` 1.6.4). Its app starts Neon on high and the rest on medium.
 _AGY = [
     (r"gemma|image|banana", _NONE),
     (r"^claude", Thinking((*_LMH, _MAX), _M)),
     (r"^gpt-.*luna", Thinking(("off", *_TO_MAX), _M)),
     (r"^gpt", Thinking(_TO_MAX, _M)),
-    (r"^gemini-4-neon", Thinking(_LMHX, _H)),
-    (r"helium", Thinking(_LMHX, _M)),
+    (r"^gemini-4-neon|helium", Thinking(_LMHX, _M)),
     (r"^gemini-3[.\d]*-pro", Thinking((_L, _H), _L)),
     (r"", Thinking(_LMH, _M)),
 ]
@@ -316,11 +318,14 @@ def _thinking_note(provider: str, model: str, recommended: str) -> str:
     if provider == "LM Studio":
         return "this node's choice"
     if provider == "Gemini (Antigravity)":
-        return "Antigravity's default"
+        return "this node's choice, Antigravity: high" if model.lower().startswith("gemini-4-neon") else "Antigravity's default"
+    if provider in GOOGLE:
+        own = next(level for pattern, level in _GOOGLE_START if re.search(pattern, model.lower()))
+        return "Google's default" if own == recommended else f"this node's choice{f', Google: {own}' if own else ''}"
     maker = _MAKER.get(provider, "")
     if maker == "xAI":
         return f"this node's choice, xAI: {'low' if 'grok-4.3' in model.lower() else 'high'}"
-    return f"{maker}'s default" if recommended else f"{maker}'s own applies"
+    return f"{maker}'s default"
 
 
 def settings(provider: str, model: str, *, profile: dict | None = None, reasoning: dict | None = None) -> dict[str, dict]:

@@ -39,16 +39,16 @@ TABLE = [
     ("Anthropic", "claude-haiku-4-5", (), ""), ("Claude (Max)", "claude-haiku-4-5-20251001", (), ""),
     ("Claude (Max)", "claude-sonnet-5-6", CLAUDE, M), ("Claude (Max)", "claude-fable-5-2", CLAUDE, H),
     ("Claude (Max)", "claude-opus-5-6", CLAUDE, M), ("Claude (Max)", "claude-haiku-5-5", CLAUDE, M),
-    ("Gemini", "gemini-4-neon", LMHX, H), ("Gemini (Vertex)", "gemini-4-hydrogen", LMHX, H),
-    ("Gemini", "gemini-helium", ALL5, H), ("Gemini", "gemini-4-carbon", LMH, M),
+    ("Gemini", "gemini-4-neon", LMHX, M), ("Gemini (Vertex)", "gemini-4-hydrogen", LMHX, M),
+    ("Gemini", "gemini-helium", ALL5, M), ("Gemini", "gemini-4-carbon", LMH, M),
     ("Gemini (Vertex)", "gemini-4-argon", LMH, M), ("Gemini", "gemini-3.8-flash", LMH, M),
     ("Gemini (Vertex)", "gemini-3.7-flash", LMH, M), ("Gemini", "gemini-3.6-flash", MLMH, M),
-    ("Gemini (Vertex)", "gemini-3.5-flash", MLMH, M), ("Gemini", "gemini-3.1-pro-preview", LMH, H),
-    ("Gemini", "gemini-3-flash-preview", MLMH, H), ("Gemini", "gemini-3.5-flash-lite", MLMH, MIN),
-    ("Gemini", "gemini-3.1-flash-lite", MLMH, MIN), ("Gemini", "gemini-flash-latest", LMH, ""),
-    ("Gemini", "gemini-pro-latest", LMH, ""), ("Gemini", "gemma-4-31b-it", (), ""),
+    ("Gemini (Vertex)", "gemini-3.5-flash", MLMH, M), ("Gemini", "gemini-3.1-pro-preview", LMH, M),
+    ("Gemini", "gemini-3-flash-preview", MLMH, M), ("Gemini", "gemini-3.5-flash-lite", MLMH, M),
+    ("Gemini", "gemini-3.1-flash-lite", MLMH, M), ("Gemini", "gemini-flash-latest", LMH, M),
+    ("Gemini", "gemini-pro-latest", LMH, M), ("Gemini", "gemma-4-31b-it", (), ""),
     # Antigravity: `agy models` 1.6.4 and the start levels of the user's own app, 2026-12-29.
-    ("Gemini (Antigravity)", "gemini-4-neon", LMHX, H), ("Gemini (Antigravity)", "gemini-helium", LMHX, M),
+    ("Gemini (Antigravity)", "gemini-4-neon", LMHX, M), ("Gemini (Antigravity)", "gemini-helium", LMHX, M),
     ("Gemini (Antigravity)", "gemini-4-hydrogen", LMH, M), ("Gemini (Antigravity)", "gemini-4-carbon", LMH, M),
     ("Gemini (Antigravity)", "claude-opus-5-5", (L, M, H, MAX), M), ("Gemini (Antigravity)", "claude-sonnet-5-5", (L, M, H, MAX), M),
     ("Gemini (Antigravity)", "gpt-6.2-sol", (*LMHX, MAX), M), ("Gemini (Antigravity)", "gpt-6-luna", (OFF, *LMHX, MAX), M),
@@ -276,7 +276,7 @@ class SentTests(unittest.TestCase):
     def test_sent_for_other_kinds(self):
         s = self.r.sent
         self.assertEqual(s("Claude (Max)", "claude-haiku-4-5", H)["thinking"], "no control")
-        self.assertEqual(s("Gemini", "gemini-flash-latest", "recommended")["thinking"], "the maker's own")
+        self.assertEqual(s("Gemini", "gemini-flash-latest", "recommended")["thinking"], M)
         self.assertIn("preset kept 5 minutes", s("Anthropic", "claude-sonnet-5-6", M)["summary"])
         self.assertIn("xAI's own sampling", s("Grok (xAI)", "grok-4.7", L)["summary"])
         self.assertEqual(s("Custom", "m", L, own_sampling=True)["sampling"], "your own")
@@ -372,9 +372,14 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(s("Gemini (Antigravity)", "gpt-6-luna")["cache"], {"note": "automatic"})
         for provider, model, note in (
                 ("OpenAI", "gpt-6-luna", "OpenAI's default"), ("Claude (Max)", "claude-opus-5-6", "Anthropic's default"),
+                ("Gemini", "gemini-4-carbon", "Google's default"), ("Gemini", "gemini-4-neon", "this node's choice, Google: high"),
+                ("Gemini (Vertex)", "gemini-4-hydrogen", "this node's choice, Google: high"),
+                ("Gemini", "gemini-helium", "this node's choice, Google: high"),
+                ("Gemini", "gemini-3.5-flash-lite", "this node's choice, Google: minimal"),
                 ("Gemini (Antigravity)", "gemini-helium", "Antigravity's default"),
+                ("Gemini (Antigravity)", "gemini-4-neon", "this node's choice, Antigravity: high"),
                 ("Grok (xAI)", "grok-4.7", "this node's choice, xAI: high"), ("Grok (xAI)", "grok-4.3", "this node's choice, xAI: low"),
-                ("Strata", "qwen4-x", "from its profile"), ("Gemini", "gemini-flash-latest", "Google's own applies")):
+                ("Strata", "qwen4-x", "from its profile")):
             self.assertEqual(s(provider, model)["thinking"]["note"], note, model)
         for provider in ("OpenAI", "Strata", "Claude (Max)"):
             self.assertEqual(s(provider, "m")["timeout_seconds"]["default"], 120)

@@ -65,7 +65,7 @@ class SubscriptionLevels(unittest.TestCase):
             self.assertIn(f"thinking={level}", log)
 
     def test_antigravity(self):
-        for model, thinking, slug in (("gemini-4-neon", "recommended", "gemini-4-neon-high"),
+        for model, thinking, slug in (("gemini-4-neon", "recommended", "gemini-4-neon-medium"),
                                       ("gemini-helium", "xhigh", "gemini-helium-xhigh"),
                                       ("gemini-4-hydrogen", "xhigh", "gemini-4-hydrogen-high"),
                                       ("gemini-3.8-flash", "recommended", "gemini-3.8-flash-medium"),

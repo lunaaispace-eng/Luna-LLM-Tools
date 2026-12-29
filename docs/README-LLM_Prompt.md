@@ -293,11 +293,11 @@ Every value starts where one table ([`writer_rules.py`](../writer_rules.py)) put
 | OpenAI · gpt-6-luna | also off | medium |
 | Codex · gpt-6.3-astra, 6.2-sol, 6.1-terra | low, medium, high, extra high, max, ultra | medium |
 | Codex · gpt-6-luna | low, medium, high, extra high, max | medium |
-| Gemini, Vertex · Neon, Hydrogen | low, medium, high, extra high | high |
-| Gemini, Vertex · Helium | also minimal | high |
+| Gemini, Vertex · Neon, Hydrogen | low, medium, high, extra high | medium (Google: high) |
+| Gemini, Vertex · Helium | also minimal | medium (Google: high) |
 | Gemini, Vertex · Carbon | low, medium, high | medium |
-| Gemini, Vertex · 3.5 Flash-Lite | minimal, low, medium, high | minimal |
-| Antigravity · Neon | low, medium, high, extra high | high |
+| Gemini, Vertex · 3.5 Flash-Lite | minimal, low, medium, high | medium (Google: minimal) |
+| Antigravity · Neon | low, medium, high, extra high | medium (its app: high) |
 | Antigravity · Helium | low, medium, high, extra high | medium |
 | Antigravity · Carbon, Hydrogen | low, medium, high | medium |
 | Antigravity · Claude Opus 5.5, Sonnet 5.5 | low, medium, high, max | medium |

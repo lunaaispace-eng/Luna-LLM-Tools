@@ -113,11 +113,11 @@ class SentTests(Base):
         self.assertEqual(self.write("Grok (xAI)", "grok-4.3")[0].body["reasoning_effort"], "none")
         self.assertEqual(self.write("Anthropic", "claude-fable-5-2")[0].calls[0]["output_config"], {"effort": "high"})
         for provider in ("Gemini", "Gemini (Vertex)"):
-            for model, level in (("gemini-4-neon", "HIGH"), ("gemini-3.8-flash", "MEDIUM"), ("gemini-helium", "HIGH")):
+            for model, level in (("gemini-4-neon", "MEDIUM"), ("gemini-3.5-flash-lite", "MEDIUM"), ("gemini-helium", "MEDIUM")):
                 config = self.write(provider, model)[0].config
                 self.assertEqual(str(getattr(config.thinking_config.thinking_level, "value",
                                              config.thinking_config.thinking_level)).upper(), level, model)
-        self.assertIsNone(self.write("Gemini", "gemini-flash-latest")[0].config.thinking_config)
+        self.assertEqual(self.write("Gemini", "gemini-flash-latest")[0].config.thinking_config.thinking_level.value, "MEDIUM")
 
     def test_claude_off_and_max(self):
         """Haiku 5.5 is the one Claude whose thinking can be off: `disabled`, with the model's own effort."""
@@ -212,7 +212,7 @@ class SentTests(Base):
         self.assertEqual(limit("Grok (xAI)", "grok-4.7", thinking="high"), 16384 + 60000)
         self.assertEqual(limit("Anthropic", "claude-fable-5-2"), 16384 + 60000)
         self.assertEqual(limit("Gemini", "gemini-4-carbon"), 16384 + 28000)
-        self.assertEqual(limit("Gemini (Vertex)", "gemini-4-neon"), 65536)
+        self.assertEqual(limit("Gemini (Vertex)", "gemini-4-neon", thinking="high"), 65536)
         self.assertEqual(limit("OpenAI", "gpt-6.3-astra", max_tokens=12000), 40000)
         self.assertEqual(limit("Gemini", "gemini-4-carbon", max_tokens=12000), 40000)
         self.assertEqual(limit("Custom", "m", server_url="http://127.0.0.1:9/v1"), 4096)
