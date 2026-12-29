@@ -362,7 +362,9 @@ class SettingsTests(unittest.TestCase):
     def test_what_they_start_on(self):
         s = self.r.settings
         self.assertEqual(s("Gemini", "gemini-4-neon")["max_tokens"], {"default": 16384, "note": "plus room to think"})
-        self.assertEqual(s("Strata", "qwen4-x")["max_tokens"]["default"], 4096)
+        self.assertEqual(s("Strata", "qwen4-x")["max_tokens"], {"default": 4096, "note": "plus room to think"})
+        lm = s("LM Studio", "q", reasoning={"allowed_options": ["off", "on"]})
+        self.assertEqual(lm["max_tokens"], {"default": 4096, "note": ""})  # there the thinking eats into it
         self.assertEqual(s("Anthropic", "claude-opus-5-6")["cache"], {"default": "recommended", "note": "kept 5 minutes"})
         self.assertEqual(s("OpenAI", "gpt-6-luna")["cache"], {"default": "recommended", "note": "kept 30 minutes"})
         self.assertEqual(s("Gemini", "gemini-4-neon")["cache"], {"note": "automatic, done by Google"})

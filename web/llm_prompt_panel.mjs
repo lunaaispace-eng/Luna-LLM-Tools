@@ -94,6 +94,8 @@ const CSS = (C) => `
 .llmp-r.wired>:not(.l){opacity:.35;pointer-events:none}
 .llmp-wire{font-size:11.5px;color:#f0a49a;margin-left:6px}
 .llmp-note{font-size:12px;color:${C.muted};margin:2px 0 0}
+.llmp-with{display:flex;align-items:center;gap:10px;min-width:0}.llmp-with.grow>:first-child{flex:1}
+.llmp-from{margin:0}.llmp-from:empty,.llmp-with>.llmp-ch:empty{display:none}
 .llmp-f{border-top:1px solid ${C.border};padding:8px 14px;display:flex;justify-content:space-between;color:${C.muted};font-size:12.5px}
 .llmp-f span{cursor:pointer}.llmp-f span:hover{color:${C.accent}}
 `;
@@ -129,7 +131,8 @@ export function openPanel(node, api) {
     // api: { C, widget, setValue(node, name, v), renderFace, levelOf, setLevel, levels, showOnNode }
     // Optional (the API node, 2026-10-12): sections, levelOwned, autoOwned, title,
     // sectionNote(node, title) -> text | undefined, rowVisible(node, name) -> bool,
-    // autoValue(node, name) -> the value Auto sends for a dimmed row, or undefined (then the widget's).
+    // autoValue(node, name) -> the value Auto sends for a dimmed row, or undefined (then the widget's),
+    // note(node, name) -> a few words beside the control, shown(node, name, value) -> what a number box shows for a value.
     // Left out, the GGUF node's own tables and notes apply unchanged.
     if (isPanelOpenFor(node)) { closePanel(); return; }
     closePanel();
@@ -235,6 +238,7 @@ export function openPanel(node, api) {
     function refreshAll() {
         const lv = api.levelOf(node);
         lvEl.textContent = lv;
+        lvEl.style.display = lv ? "" : "none";
         resetEl.style.display = lv === "custom" && node.properties.llmLastLevel ? "" : "none";
         for (const f of refreshers) f();
     }
@@ -343,13 +347,13 @@ function buildRow(node, [name, label, kind, chips], val, set, refreshers, api, a
         nb.className = "llmp-nb"; nb.type = "text"; nb.size = 1; nb.style.width = "90px";
         nb.addEventListener("change", () => {
             let v = Math.round(Number(nb.value));
-            if (!Number.isFinite(v)) { nb.value = val(name); return; }
+            if (!Number.isFinite(v)) { nb.value = api.shown ? api.shown(node, name, val(name)) : val(name); return; }
             if (opt.min != null) v = Math.max(opt.min, v);
             if (opt.max != null) v = Math.min(opt.max, v);
             set(name, v);
         });
         r.appendChild(nb);
-        refreshers.push(() => { nb.value = val(name); });
+        refreshers.push(() => { nb.value = api.shown ? api.shown(node, name, val(name)) : val(name); });
     } else if (kind === "toggle" || kind === "toggle-inverse") {
         r.classList.add("wide");
         const tg = document.createElement("div");
@@ -411,6 +415,15 @@ function buildRow(node, [name, label, kind, chips], val, set, refreshers, api, a
         ta.addEventListener("change", () => set(name, ta.value));
         r.appendChild(ta);
         refreshers.push(() => { if (document.activeElement !== ta) ta.value = val(name) ?? ""; });
+    }
+    if (api.note && r.classList.contains("wide")) {
+        const n = document.createElement("span");
+        n.className = "llmp-note llmp-from";
+        const box = document.createElement("div");
+        box.className = `llmp-with${kind === "line" ? " grow" : ""}`;
+        box.append(r.lastChild, n);
+        r.appendChild(box);
+        refreshers.push(() => { n.textContent = api.note(node, name) || ""; });
     }
     return r;
 }

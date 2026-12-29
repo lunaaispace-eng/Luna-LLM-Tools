@@ -4046,7 +4046,8 @@ class LLMPromptAPINode(io.ComfyNode):
 
                 # ===== ADVANCED (collapsed by default) =====
                 io.Float.Input("temperature", default=0.7, min=0.0, max=2.0, step=0.05, advanced=True,
-                               tooltip="Sampling randomness. Lower = focused, higher = creative. 0.7 is the sane default for prompt writing; 1.0 means the same brief writes a different prompt every run. Overridden when auto_settings is ON and the model family is known."),
+                               tooltip="How freely the model chooses its words. Lower = focused, higher = varied. Strata, LM Studio and Custom only, "
+                                       "and only with auto_settings off: on an API the maker's own value applies."),
                 io.Float.Input("top_p", default=0.9, min=0.0, max=1.0, step=0.05, advanced=True,
                                tooltip="Nucleus sampling. Gemma 4: 0.95. Qwen 3 instruct: 0.8. Qwen-VL: 0.9. Overridden when auto_settings is ON."),
                 io.Int.Input("top_k", default=0, min=0, max=200, advanced=True,
@@ -4076,7 +4077,9 @@ class LLMPromptAPINode(io.ComfyNode):
                 # Saved workflows store widget values positionally, so inserting
                 # one shifts every value after it and corrupts existing graphs.
                 io.Boolean.Input("auto_settings", default=True, advanced=True,
-                                 tooltip="ON = the node sets temperature / top_p / top_k / presence_penalty to the official values for the chosen model family, every run, ignoring the sliders above. Gemma 4: 1.0 / 0.95 / 64. Qwen 3 instruct: 0.7 / 0.8 / 20. Qwen-VL: 0.7 / 0.9 / 20. Gemini, Grok and OpenAI have no published table - for those the sliders are used as-is and the console says so. OFF = your slider values always."),
+                                 tooltip="Strata, LM Studio and Custom only. ON = the values from the model's own card, for thinking and for not "
+                                         "thinking; the settings panel shows them. A model without a known card gets none and the server's own "
+                                         "apply. OFF = your sliders. On an API the maker's own values always apply."),
                 io.Combo.Input("reasoning_effort", options=["none", "low", "medium", "high", "xhigh", "default"], default="low", advanced=True,
                                tooltip="Replaced by `thinking` (2026-12-28) and no longer read. It stays so that saved workflows keep their widget positions."),
 

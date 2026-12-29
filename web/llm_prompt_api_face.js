@@ -17,7 +17,7 @@
 
 import { app } from "/scripts/app.js";
 import { legacyThinking, wasSaved } from "./llm_prompt_api_legacy.mjs";
-import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=9";
+import { closePanel, isPanelOpenFor, openPanel, recentlyClosed, refreshPanel } from "./llm_prompt_panel.mjs?v=10";
 
 const NODE = "Luna-LLMPromptAPI";
 const FACE = "llm_api_face";
@@ -55,9 +55,12 @@ const LEVELS = [
 const REC = "recommended";   // stored for the level the model's maker recommends, so it follows the model
 const LEVEL_NAMES = { off: "off", on: "on", minimal: "minimal", low: "low", medium: "medium", high: "high",
     xhigh: "extra high", max: "max", ultra: "ultra" };
-// Stored for old workflows only: `thinking` replaced the first four, the rest the node decides by itself.
+// Stored for old workflows only: `thinking` replaced the first four, `cache` the fifth; the last one never did anything.
 const RETIRED = new Set(["quality", "reasoning_effort", "gemini_thinking_level", "gemini_thinking_budget",
-    "enable_caching", "timeout_seconds", "disable_thinking"]);
+    "enable_caching", "disable_thinking"]);
+// Shown until the server has said which settings the chosen model has (writer_rules.settings).
+const EVERYBODY = new Set(["output_format", "split_output", "validate", "vision_mp", "model_filter", "video_input_mode",
+    "video_sample_frames", "timeout_seconds"]);
 
 const isVue = () => !!window.LiteGraph?.vueNodesMode;
 const widget = (node, name) => node.widgets?.find((w) => w.name === name);
@@ -188,11 +191,12 @@ function notifyVue(node) {
 function applyVisibility(node, { resize = false } = {}) {
     if (!Array.isArray(node.widgets)) return;
     const showAll = !!node.properties?.llmShowSettings;
+    node.__llmaShown = shownKey(node);
     for (const w of node.widgets) {
         if (w.name === FACE || KEEP.has(w.name)) continue;
         // The provider buttons and the quality cards replace these two.
         const own = w.name === "provider" || w.name === "thinking" || RETIRED.has(w.name);
-        ((showAll && !own) ? showWidget : hideWidget)(w);
+        ((showAll && !own && hasSetting(node, w.name)) ? showWidget : hideWidget)(w);
     }
     guardHiddenSockets(node);
     if (resize) node.setSize([node.size[0], node.computeSize()[1]]);
@@ -207,8 +211,13 @@ const _info = new Map();   // "provider|model|url" -> info
 const _pending = new Set();
 let _lastProviders = {};   // provider -> ready, from the latest answer (dots stay lit meanwhile)
 const ownSampling = (node) => widget(node, "auto_settings")?.value === false;
-const infoKey = (node) => `${provOf(node)}|${modelOf(node)}|${widget(node, "server_url")?.value || ""}|${ownSampling(node)}`;
+const cacheOff = (node) => widget(node, "cache")?.value === "off";
+const infoKey = (node) => `${provOf(node)}|${modelOf(node)}|${widget(node, "server_url")?.value || ""}|${ownSampling(node)}|${cacheOff(node)}`;
 const infoOf = (node) => _info.get(infoKey(node));
+// {default, note} of one setting of the chosen model; undefined when the model does not have it.
+const settingOf = (node, name) => infoOf(node)?.settings?.[name];
+const hasSetting = (node, name) => { const all = infoOf(node)?.settings; return all ? name in all : EVERYBODY.has(name); };
+const shownKey = (node) => Object.keys(infoOf(node)?.settings || {}).join();
 
 async function fetchInfo(node, force = false) {
     const key = infoKey(node);
@@ -216,7 +225,8 @@ async function fetchInfo(node, force = false) {
     if (_pending.has(key)) return null;
     _pending.add(key);
     const q = new URLSearchParams({ provider: provOf(node), model: modelOf(node),
-        server_url: widget(node, "server_url")?.value || "", own: ownSampling(node) ? "1" : "0" });
+        server_url: widget(node, "server_url")?.value || "", own: ownSampling(node) ? "1" : "0",
+        cache: cacheOff(node) ? "off" : "" });
     try {
         const r = await fetch(`/llm_prompt_api/model_info?${q}`);
         const j = await r.json();
@@ -231,7 +241,12 @@ async function fetchInfo(node, force = false) {
     }
 }
 function refreshInfo(node, force = false) {
-    fetchInfo(node, force).then(() => { renderFace(node); refreshPanel(node); });
+    fetchInfo(node, force).then(() => {
+        // "Show all settings on the node" shows the chosen model's settings too, no others.
+        if (node.properties?.llmShowSettings && node.__llmaShown !== shownKey(node)) applyVisibility(node, { resize: true });
+        renderFace(node);
+        refreshPanel(node);
+    });
 }
 
 /* ----------------------------------------------------------------- face */
@@ -293,6 +308,8 @@ function lastRunText(s) {
     // Cloud APIs count thinking tokens differently, so no rate is shown for them.
     if (s.tok_s && ["LM Studio", "Strata", "Custom"].includes(s.provider)) p.push(`${s.tok_s} tok/s`);
     if (s.reasoning_tokens) p.push(`thought ${s.reasoning_tokens} tok`);
+    // What came from the maker's cache, a 0 too: the only way to see that it works.
+    if (s.tokens_cached != null && !["none", "off"].includes(s.sent?.cache)) p.push(`cache ${s.tokens_cached} tok`);
     if (s.served && s.model && s.served !== s.model && !String(s.served).startsWith(`${s.model}-`)) p.push(`served by ${s.served}`);
     if (s.model_state) p.push(s.model_state);
     const f = String(s.finish || "").toLowerCase();
@@ -509,6 +526,9 @@ function buildFace(node) {
 /* -------------------------------------------------------- the ⚙ panel */
 
 const SECTIONS = [
+    { title: "Reasoning", icon: "✦", rows: [
+        ["thinking", "Reasoning effort", "combo"],
+    ] },
     { title: "Sampling", icon: "◐", rows: [
         ["auto_settings", "Auto for this model", "toggle"],
         ["temperature", "Creativity", "slider"],
@@ -519,13 +539,8 @@ const SECTIONS = [
         ["presence_penalty", "Presence penalty", "slider"],
         ["frequency_penalty", "Frequency penalty", "slider"],
     ] },
-    { title: "Reasoning", icon: "✦", rows: [
-        ["thinking", "Reasoning effort", "combo"],
-    ] },
-    { title: "Local model", icon: "⚡", rows: [
-        ["context_length", "Context (when this node loads)", "chips",
-            [["model default", 0], ["4k", 4096], ["8k", 8192], ["16k", 16384], ["32k", 32768]]],
-        ["unload_after_run", "Unload after the run (only what this node loaded)", "toggle"],
+    { title: "Cache", icon: "◷", rows: [
+        ["cache", "Keep the preset", "combo"],
     ] },
     { title: "Output", icon: "≡", rows: [
         ["output_format", "Format", "combo-chips"],
@@ -534,40 +549,26 @@ const SECTIONS = [
         ["validate", "Check output", "combo-chips"],
         ["stop_sequences", "Stop at (comma-separated)", "line", "empty = none"],
     ] },
-    { title: "Connection", icon: "⇄", rows: [
-        ["server_url", "Server URL", "line", "empty = the provider's default"],
-    ] },
     { title: "Vision · video", icon: "◉", folded: true, rows: [
         ["model_filter", "Model list shows", "combo-chips"],
         ["vision_mp", "Picture size in MP (2 is the most)", "slider"],
-        ["video_input_mode", "Video", "combo-chips"],
+        ["video_input_mode", "Video", "combo"],
         ["video_sample_frames", "Sampled frames", "number"],
-        ["gemini_video_fps", "Gemini video fps", "slider"],
+        ["gemini_video_fps", "Video frames per second", "slider"],
+    ] },
+    { title: "Local model", icon: "⚡", rows: [
+        ["context_length", "Context (when this node loads)", "chips",
+            [["model default", 0], ["4k", 4096], ["8k", 8192], ["16k", 16384], ["32k", 32768]]],
+        ["unload_after_run", "Unload after the run (only what this node loaded)", "toggle"],
+    ] },
+    { title: "Connection", icon: "⇄", rows: [
+        ["server_url", "Server URL", "line", "empty = the provider's default"],
+        ["timeout_seconds", "Timeout (seconds)", "number"],
     ] },
 ];
 
-// Which settings each kind of route uses. A row not listed for a kind is hidden. A sampling row is also hidden for a
-// model whose maker ignores or refuses it (rowVisible).
 const SAMPLING = ["auto_settings", "temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty",
     "frequency_penalty"];
-const USES = {
-    auto_settings: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
-    temperature: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
-    top_p: ["gemini", "xai", "openai", "lmstudio", "strata", "custom"],
-    top_k: ["gemini", "lmstudio", "strata", "custom"],
-    min_p: ["lmstudio", "strata"],
-    repeat_penalty: ["lmstudio", "strata"],
-    presence_penalty: ["openai", "lmstudio", "strata", "custom"],
-    frequency_penalty: ["openai", "strata", "custom"],
-    max_tokens: ["xai", "openai", "anthropic", "lmstudio", "strata", "custom"],
-    context_length: ["lmstudio"],
-    unload_after_run: ["lmstudio", "strata"],
-    stop_sequences: ["gemini", "anthropic", "strata", "custom"],
-    server_url: ["lmstudio", "strata", "custom"],
-    gemini_video_fps: ["gemini"],
-};
-
-
 // Whether this node sends pictures: an image-carrying input is wired. Qwen3-VL's card has one sampling set with
 // pictures and one without (llm_prompt_node.py, _resolve_model_settings).
 const PICTURE_INPUTS = ["image", "reference_image", "refs", "video"];
@@ -587,26 +588,42 @@ const PANEL_API = {
     sections: SECTIONS,
     levelOwned: new Set(),
     autoOwned: new Set(SAMPLING.slice(1)),
-    rowVisible(n, name) {
-        const uses = USES[name];
-        if (name === "thinking") return !!infoOf(n)?.thinking?.options.length;
-        if (SAMPLING.includes(name) && infoOf(n) && !infoOf(n).takes_sampling) return false;
-        return !uses || uses.includes(kindOf(provOf(n)));
-    },
-    // The levels the chosen model has, and no others.
+    rowVisible: hasSetting,
+    // The levels the chosen model has, and no others. Where the maker keeps the prompt by itself there is nothing to choose.
     choices(n, name) {
+        if (name === "cache") {
+            return settingOf(n, name)?.default === undefined ? [] : [["on", REC, (v) => v !== "off"], ["off", "off"]];
+        }
+        if (name === "video_input_mode") {   // a video as it is goes to Gemini alone; everybody else gets frames
+            const all = widget(n, name)?.options?.values || [];
+            return all.filter((v) => v !== "native_video" || hasSetting(n, "gemini_video_fps") || widget(n, name).value === v)
+                .map((v) => [v, v]);
+        }
         if (name !== "thinking") return undefined;
         const { options = [], recommended } = infoOf(n)?.thinking || {};
         return options.map((v) => [LEVEL_NAMES[v] + (v === recommended ? " (recommended)" : ""), v, () => sentOf(n)?.thinking === v]);
     },
+    // Where a value comes from, or what it means, beside its control.
+    note(n, name) {
+        const wait = sentOf(n)?.wait_seconds;
+        if (name === "timeout_seconds" && wait > Number(widget(n, name)?.value)) {
+            return `at this level the node waits ${wait} s: ${(PROVIDERS[provOf(n)] || [provOf(n)])[0]} is silent while it thinks`;
+        }
+        return name === "thinking" ? "" : settingOf(n, name)?.note || "";   // the section's own line says it for thinking
+    },
+    // 0 = the node's own value for this model, shown as that value.
+    shown: (n, name, v) => (name === "max_tokens" && !v ? settingOf(n, name)?.default ?? v : v),
     sectionNote(n, title, val) {
         const k = kindOf(provOf(n));
         if (title === "Sampling") {
             return !val("auto_settings") ? "Auto is off: these values are used as set."
                 : infoOf(n)?.sampling ? "Auto is on: the dimmed sliders show the model card's values this level sends."
-                    : "Auto is on: no values are sent, the model's own apply.";
+                    : "Auto is on: no values are sent, the server's own apply.";
         }
-        if (title === "Reasoning") return "The cards on the node set this too.";
+        if (title === "Reasoning") {
+            const from = settingOf(n, "thinking")?.note;
+            return `The cards on the node set this too.${from ? ` Recommended: ${from}.` : ""}`;
+        }
         if (title === "Local model" && k === "strata") {
             return "The node starts the chosen Strata profile on the run and stops it after; off keeps it for the next shots. A Strata server you started is used as it is.";
         }
@@ -672,7 +689,7 @@ function openHelp(x, y) {
 const HELP_HTML = `<b>Luna-LLMPromptAPI</b><br>Turns your idea into a finished prompt with a cloud model, your
 subscriptions, LM Studio or Strata.<br><br>
 <b>Providers</b>: a green dot means ready (key found, server up, CLI found).<br>
-<b>Fast</b> asks for the least reasoning the model allows; <b>Normal</b>, <b>Quality</b> and <b>Ultra</b> ask for
+<b>Fast</b> asks for little reasoning; <b>Normal</b>, <b>Quality</b> and <b>Ultra</b> ask for
 more. Each card shows what it sends for the chosen model; a dimmed card is the same as the one before it. A new node starts
 on the level the model's maker recommends (Grok: the least).<br><br>
 <b>↻</b> refreshes the model list. For Gemini it also re-checks every model and hides retired ones.<br>
@@ -680,8 +697,9 @@ on the level the model's maker recommends (Grok: the least).<br><br>
 after the run; one you or Luna Bridge loaded stays.<br>
 <b>Strata</b>: the node starts the chosen profile on the run and stops it after (<b>Unload after the run</b> in ⚙).
 It never downloads: a profile that lacks files is refused.<br>
-<b>Audio</b> works with Gemini and Gemini (Antigravity).<br><br>
-<b>⚙</b> opens the settings that do something for the chosen model.
+<b>Audio</b> works with the Gemini models, on Google's routes and Antigravity.<br><br>
+<b>⚙</b> opens the settings the chosen model has. The timeout there counts the seconds without a sign of life: a model that
+thinks or writes is never cut off.
 <b>✎ idea</b> opens a large editor (Ctrl+Enter saves, Esc cancels).`;
 
 function openEditor(node) {
@@ -774,6 +792,13 @@ function takeOverThinking(node, info) {
         gemini_thinking_level: widget(node, "gemini_thinking_level")?.value };
     if (wasSaved(node.widgets, info, "quality")) saved.quality = widget(node, "quality")?.value;
     w.value = legacyThinking(provOf(node), modelOf(node), saved);
+}
+
+// A workflow saved before 2026-12-29 has the old default answer length, 4,096, which nobody chose: 0 is the node's own value
+// for the model. The same rule as execute() in llm_prompt_api_node.py.
+function takeOverAnswer(node, info) {
+    const w = widget(node, "max_tokens");
+    if (w && Number(w.value) === 4096 && widget(node, "cache") && !wasSaved(node.widgets, info, "cache")) w.value = 0;
 }
 
 // A size saved before the face (every widget visible) leaves the node far too
@@ -882,7 +907,7 @@ app.registerExtension({
                 const cb = mw.callback;
                 mw.callback = (...a) => { const rr = cb?.apply(mw, a); refreshInfo(this); return rr; };
             }
-            for (const [name, after] of [["thinking", renderFace], ["auto_settings", refreshInfo]]) {
+            for (const [name, after] of [["thinking", renderFace], ["auto_settings", refreshInfo], ["cache", refreshInfo]]) {
                 const tw = widget(this, name);
                 if (!tw) continue;
                 const cb = tw.callback;
@@ -904,6 +929,7 @@ app.registerExtension({
                 // the wrong names, so the positional list is the reliable one.
                 repairOldLayout(this, info?.widgets_values);
                 takeOverThinking(this, info);
+                takeOverAnswer(this, info);
             } catch (e) { console.error("[Luna-LLMPromptAPI] old workflow load", e); }
             renderFace(this);
             setTimeout(() => refreshInfo(this), 200);

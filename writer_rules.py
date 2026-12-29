@@ -349,7 +349,8 @@ def settings(provider: str, model: str, *, profile: dict | None = None, reasonin
     elif keeps == "automatic":
         out["cache"] = {"note": "automatic" if provider == "Gemini (Antigravity)" else f"automatic, done by {_MAKER[provider]}"}
     if provider not in _CLIS and not (google and "gemma" in name):
-        add("max_tokens", answer_length(provider), "plus room to think" if have.options else "")
+        add("max_tokens", answer_length(provider),
+            "plus room to think" if have.options and provider not in ("LM Studio", "Custom") else "")
     if google or provider in ("Anthropic", "Strata", "Custom") or (provider == "Grok (xAI)" and "grok-4.20" in name):
         add("stop_sequences", "")  # OpenAI and the thinking Groks refuse stop words
     add("output_format", "text")

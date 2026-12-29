@@ -442,7 +442,8 @@ class StrataFaceTest(StrataBase):
         self.assertIn('defaultUrl: "http://127.0.0.1:8093/v1"', listing)
         face = (web / "llm_prompt_api_face.js").read_text(encoding="utf-8")
         self.assertIn('"Strata": ["Strata", "strata"]', face)
-        self.assertIn('unload_after_run: ["lmstudio", "strata"]', face)
+        self.assertIn("rowVisible: hasSetting", face, "the panel shows what the server says the model has")
+        self.assertIn("unload_after_run", self.mod.rules.settings("Strata", "q"))
 
 
 if __name__ == "__main__":
